@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.10.1
+
+- **Recently done** lists work done only again; finished projects no longer
+  show there next to the work linked to them.
+
 ## 0.10.0
 
 - A project's **Cost** is now its **Budget**. Link work done to a project

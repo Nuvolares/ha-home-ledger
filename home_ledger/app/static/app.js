@@ -429,10 +429,8 @@
       const year = D.today.slice(0, 4);
       const spent = sum(spending(year).map((x) => x.cost));
       const running = D.projects.filter((p) => p.status === "in_progress");
-      // Work done and finished projects together, newest first.
-      const recent = [...D.log.map((l) => ({ date: l.done_on, log: l })),
-        ...D.projects.filter((p) => p.status === "done").map((p) => ({ date: projectDate(p), project: p }))]
-        .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 6);
+      // Work done only: a project shows through the work linked to it.
+      const recent = D.log.slice(0, 6);
 
       if (!D.items.length && !D.tasks.length && !D.documents.length) {
         return `<section class="card" style="max-width:640px"><h3>Welcome to Home Ledger</h3>
@@ -456,7 +454,7 @@
         <div class="cols">
         ${card("Needs attention", attention.length ? list(attention.map((t) => taskRow(t))) : empty("Nothing due right now."), btn("Add task", "new", { kind: "tasks" }, "small"), attention.length || null)}
         ${ending.length ? card("Warranties ending", list(ending.map((i) => `<li class="row"><span class="dot warn"></span><div class="main" data-go="items/${i.id}"><div class="title">${esc(i.name)}</div><div class="meta">${esc(join([i.make, i.model]))}</div></div><div class="end"><span class="badge warn">${esc(fmtD(i.warranty_until))}</span></div></li>`))) : ""}
-        ${card("Recently done", recent.length ? list(recent.map((x) => (x.project ? doneProjectRow(x.project) : logRow(x.log)))) : empty("Nothing logged yet. Select Done on a task, or log work that was done."),
+        ${card("Recently done", recent.length ? list(recent.map((l) => logRow(l))) : empty("Nothing logged yet. Select Done on a task, or log work that was done."),
           (spent ? btn(`${money(spent)} in ${year}`, "spent", {}, "small ghost") : "") + btn("Log work", "new", { kind: "log" }, "small"))}
         ${running.length ? card("Projects in progress", list(running.map(projectRow))) : ""}
         </div>`;

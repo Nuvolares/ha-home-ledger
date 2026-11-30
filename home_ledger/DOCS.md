@@ -46,8 +46,7 @@ the budget with what is left or how far over it is.
 The overview shows what you spent this year: the cost of all work done
 this year, including work on projects. A finished project with no work
 linked to it counts its budget instead, on the day it finished. Select the
-figure, or the amount on **Recently done**, to see every entry it adds up. **Recently done** lists work done and
-finished projects together.
+figure, or the amount on **Recently done**, to see every entry it adds up.
 
 ## Maintenance by category
 
