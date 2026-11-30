@@ -647,7 +647,6 @@ async def auto_tasks(app: web.Application) -> None:
     while True:
         try:
             await asyncio.to_thread(drop_stale_uploads)
-        try:
             done = await asyncio.to_thread(app["store"].auto_complete, today(app))
             if done:
                 log.info("Done automatically: %s", ", ".join(done))
