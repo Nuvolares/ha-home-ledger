@@ -21,6 +21,7 @@ def seed(store: Store) -> None:
          "phone": "+49 30 1234567", "email": "service@example.com", "website": "https://example.com"},
         {"name": "Tom Weber", "company": "Weber Roofing", "trade": "Roofer", "phone": "+49 30 7654321"},
         {"name": "Elektro Klein", "trade": "Electrician", "phone": "+49 30 5550100", "email": "info@example.org"},
+        {"name": "Sam Green", "company": "Green Lawn Co.", "trade": "Gardener", "phone": "+49 30 5550199"},
     ]:
         contact[c["trade"]] = store.create("contacts", {**dict.fromkeys(
             ["company", "phone", "email", "website", "address", "notes"]), **c})["id"]
@@ -50,9 +51,17 @@ def seed(store: Store) -> None:
     water = item(name="Water softener", category="Plumbing", area_id=area["Basement"], make="Grünbeck",
                  model="softliQ:SD18", installed_on=d(-2 * 365), contact_id=contact["Heating & plumbing"])
 
+    def plan(**kw) -> int:
+        return store.create("plans", {"contact_id": None, "season_from": None, "season_to": None, "notes": None,
+                                      "active": 1, **kw})["id"]
+
+    lawn = plan(name="Lawn care", contact_id=contact["Gardener"], season_from=4, season_to=10,
+                notes="Weekly mowing and edging; fertilizer in spring and autumn.")
+    care = plan(name="Husqvarna Care", notes="Yearly service of the robot mower at the dealer.")
+
     def task(**kw) -> int:
         base = {"item_id": None, "area_id": None, "every": 0, "unit": "months", "contact_id": None,
-                "notes": None, "active": 1, "cost": None, "auto": 0, "plan": None}
+                "notes": None, "active": 1, "cost": None, "plan_id": None}
         return store.create("tasks", {**base, **kw})["id"]
 
     t_boiler = task(title="Annual boiler service", item_id=boiler, every=1, unit="years", next_due=d(-4), cost=190,
@@ -63,7 +72,9 @@ def seed(store: Store) -> None:
     task(title="Refill softener salt", item_id=water, every=8, unit="weeks", next_due=d(40))
     task(title="Clean fridge condenser coils", item_id=fridge, every=1, unit="years", next_due=d(160))
     task(title="Winter service for the mower", item_id=mower, every=1, unit="years", next_due=d(75), cost=149,
-         auto=1, plan="Husqvarna Care")
+         plan_id=care)
+    task(title="Mow the lawn", area_id=area["Garden"], every=1, unit="weeks", next_due=d(2), cost=45,
+         contact_id=contact["Gardener"], plan_id=lawn)
     task(title="Bleed radiators", area_id=area["Whole house"], every=1, unit="years", next_due=d(12))
     task(title="Check hoses and connections for leaks", item_id=dishwasher,
          item_ids=json.dumps([dishwasher, water, boiler]), every=6, unit="months",

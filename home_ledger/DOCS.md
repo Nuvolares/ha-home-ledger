@@ -56,13 +56,29 @@ the history, which feeds the totals on the overview, on items and on
 contacts. Opening a task shows what it has cost so far: the last cost, the
 average and the total.
 
-If a subscription or service plan takes care of a task, for example a
-mower care plan or a boiler service contract, tick **Done automatically on
-the due date** and name the plan. On each due date the task is logged as
-done, with its usual cost and the plan in the notes, and the next date is
-set. Automatic tasks send no reminders. If you switch it on for a task that
-is already overdue, the missed dates are logged straight away. You can still
-mark an automatic task done yourself, for example when the visit came early.
+### Subscriptions and service plans
+
+A plan is something a company does for you on a schedule, such as lawn care
+or a boiler service contract. Add it on the company's contact page under
+**Subscriptions and service plans**, and optionally give it a season:
+**Runs from** April **Until** October. Leave both on **All year** for plans
+that run all year; a season may also cross the new year (November to
+February for snow clearing).
+
+Then pick the plan under **Subscription or service plan** on each task it
+covers; **Who does it** switches to the plan's company. On each due date in
+the season, the task is logged as done with its usual cost, the plan and the
+company. Due dates outside the season are passed over: nothing is logged and
+no cost counts, and the task shows its next date in the season. Tasks on a
+plan send no reminders.
+
+If you put a task that is already overdue on a plan, the missed dates in the
+season are logged straight away. You can still mark it done yourself, for
+example when the visit came early. When a plan ends, clear **Active** on it:
+its tasks are then yours to mark done again. Deleting a plan does the same.
+
+Contacts with a company are listed by the company name, with the person in
+brackets.
 
 ## Item photos
 

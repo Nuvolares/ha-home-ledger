@@ -119,9 +119,11 @@ class HomeAssistant:
         if not self.notify_time_reached():
             return
         tasks = {t["id"]: t for t in await asyncio.to_thread(self.store.all, "tasks")}
+        plans = {p["id"]: p for p in await asyncio.to_thread(self.store.all, "plans")}
         for due in summary["overdue"] + summary["due_today"]:
             task = tasks.get(due["id"])
-            if not task or task["auto"] or task["notified_due"] == task["next_due"]:  # automatic ones need no reminder
+            on_plan = task and plans.get(task["plan_id"], {}).get("active")
+            if not task or on_plan or task["notified_due"] == task["next_due"]:  # a plan does it: no reminder
                 continue
             what = f" ({due['item']})" if due["item"] else ""
             when = "today" if due["due"] == self.today().isoformat() else f"since {due['due']}"

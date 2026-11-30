@@ -51,7 +51,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:8099/api/all > /dev/null && break; sleep 1; done
           B=http://localhost:8099
           J='Content-Type: application/json'
-          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['items']) == 7 and len(d['tasks']) == 10 and d['today'], d.keys(); print(len(d['items']), 'items')"
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['items']) == 7 and len(d['tasks']) == 11 and d['today'], d.keys(); print(len(d['items']), 'items')"
           curl -sf $B/ | grep -q 'static/app.js?v='
           curl -sfI "$B/static/app.js?v=x" | grep -qi 'cache-control: no-cache'
 
@@ -72,11 +72,20 @@ jobs:
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$ONCE][0]; assert t['active'] == 0, t"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/tasks/$ONCE/skip)" = 400
 
-          # automatic tasks (subscription or service plan): logged on each missed due date, with the usual cost
+          # service plans: tasks on one are logged on each missed due date with the usual cost, in season only
+          NEWID='import json,sys; print(json.load(sys.stdin)["id"])'
           PAST=$(python -c "import datetime; print(datetime.date.today() - datetime.timedelta(days=400))")
-          AUTO=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Mower care\",\"every\":6,\"unit\":\"months\",\"next_due\":\"$PAST\",\"cost\":\"99\",\"auto\":true,\"plan\":\"Care plan\"}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['auto'] == 1 and r['cost'] == 99, r; print(r['id'])")
-          AUTO1=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Chimney sweep\",\"every\":0,\"next_due\":\"$PAST\",\"auto\":true}" $B/api/tasks | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
-          LATER=$(curl -sf -X POST -H "$J" -d '{"title":"Later","every":1,"unit":"years","next_due":"2099-01-01","auto":true}' $B/api/tasks | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          MONTH=$(python -c "import datetime; print(datetime.date.today().month)")
+          CO=$(curl -sf -X POST -H "$J" -d '{"name":"Pat","company":"Green Lawn Test"}' $B/api/contacts | python -c "$NEWID")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d '{"name":"Half","season_from":4}' $B/api/plans)" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d '{"name":"Bad","season_from":4,"season_to":13}' $B/api/plans)" = 400
+          PLAN=$(curl -sf -X POST -H "$J" -d "{\"name\":\"Care plan\",\"contact_id\":$CO}" $B/api/plans | python -c "import json,sys; r=json.load(sys.stdin); assert r['active'] == 1 and r['season_from'] is None, r; print(r['id'])")
+          SEAS=$(curl -sf -X POST -H "$J" -d "{\"name\":\"Lawn test\",\"contact_id\":$CO,\"season_from\":$MONTH,\"season_to\":$MONTH}" $B/api/plans | python -c "$NEWID")
+          AUTO=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Mower care\",\"every\":6,\"unit\":\"months\",\"next_due\":\"$PAST\",\"cost\":\"99\",\"plan_id\":$PLAN}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['auto'] == 1 and r['cost'] == 99, r; print(r['id'])")
+          AUTO1=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Chimney sweep\",\"every\":0,\"next_due\":\"$PAST\",\"plan_id\":$PLAN}" $B/api/tasks | python -c "$NEWID")
+          LATER=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Later\",\"every\":1,\"unit\":\"years\",\"next_due\":\"2099-01-01\",\"plan_id\":$PLAN}" $B/api/tasks | python -c "$NEWID")
+          MOW=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Mow test\",\"every\":1,\"unit\":\"weeks\",\"next_due\":\"$PAST\",\"cost\":\"45\",\"plan_id\":$SEAS}" $B/api/tasks | python -c "$NEWID")
+          MANUAL=$(curl -sf -X POST -H "$J" -d "{\"title\":\"By hand\",\"every\":1,\"unit\":\"years\",\"next_due\":\"$PAST\"}" $B/api/tasks | python -c "$NEWID")
           curl -sf $B/api/all > /tmp/all.json
           curl -sf $B/api/all > /tmp/all2.json
           python - <<EOF
@@ -84,15 +93,27 @@ jobs:
           d, d2 = json.load(open("/tmp/all.json")), json.load(open("/tmp/all2.json"))
           t = {x["id"]: x for x in d["tasks"]}
           logs = [l for l in d["log"] if l["task_id"] == $AUTO]
-          assert len(logs) >= 2 and all(l["cost"] == 99 and l["done_by"] == "Automatic" and "Care plan" in l["notes"] for l in logs), logs
+          assert len(logs) >= 2 and all(l["cost"] == 99 and l["done_by"] == "Automatic" and "Care plan" in l["notes"]
+                                        and "Green Lawn Test" in l["notes"] and l["contact_id"] == $CO for l in logs), logs
           assert t[$AUTO]["next_due"] > d["today"] and t[$AUTO]["active"] == 1, t[$AUTO]
           assert t[$AUTO1]["active"] == 0 and len([l for l in d["log"] if l["task_id"] == $AUTO1]) == 1, t[$AUTO1]
           assert t[$LATER]["next_due"] == "2099-01-01" and not [l for l in d["log"] if l["task_id"] == $LATER]
+          mow = [l for l in d["log"] if l["task_id"] == $MOW]
+          assert len(mow) >= 4 and all(int(l["done_on"][5:7]) == $MONTH and l["cost"] == 45 for l in mow), mow
+          assert t[$MOW]["next_due"] > d["today"] and int(t[$MOW]["next_due"][5:7]) == $MONTH, t[$MOW]
+          assert t[$MANUAL]["next_due"] < d["today"] and not [l for l in d["log"] if l["task_id"] == $MANUAL]
           assert len(d2["log"]) == len(d["log"]), "logged twice"
+          plans = {p["name"]: p for p in d["plans"]}
+          assert plans["Lawn care"]["season_from"] == 4 and plans["Lawn care"]["season_to"] == 10, plans
           demo = [x for x in d["tasks"] if x["title"] == "Winter service for the mower"][0]
-          assert demo["auto"] == 1 and demo["plan"] == "Husqvarna Care", demo
-          print(len(logs), "automatic entries")
+          assert demo["plan_id"] == plans["Husqvarna Care"]["id"], demo
+          lawn = [x for x in d["tasks"] if x["title"] == "Mow the lawn"][0]
+          assert 4 <= int(lawn["next_due"][5:7]) <= 10, lawn
+          print(len(logs), "+", len(mow), "automatic entries")
           EOF
+          # deleting a plan leaves its tasks, done by hand from then on
+          curl -sf -X DELETE $B/api/plans/$SEAS > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$MOW][0]; assert t['plan_id'] is None, t"
 
           # one task for several items: done logs it for all of them; deleting items only drops them
           NEWID='import json,sys; print(json.load(sys.stdin)["id"])'

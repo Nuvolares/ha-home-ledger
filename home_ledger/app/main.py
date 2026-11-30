@@ -38,7 +38,7 @@ DEFAULT_OPTIONS = {
 }
 
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1", "::1"}  # Supervisor ingress proxy + local checks
-EDITABLE = {"areas", "items", "tasks", "log", "contacts", "projects", "checklist", "documents"}
+EDITABLE = {"areas", "items", "tasks", "log", "contacts", "plans", "projects", "checklist", "documents"}
 CREATABLE = EDITABLE - {"documents"}  # documents are created by uploading a file
 # Shown in the browser; anything else is downloaded. Never HTML or SVG: they could run scripts
 # on Home Assistant's own address.

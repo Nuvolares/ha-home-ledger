@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.0
+
+- **Service plans** are their own records, tied to a company, with an
+  optional season (lawn care from April to October). Tasks on a plan are
+  only logged, with their cost, on due dates in the season; dates outside it
+  are passed over. Add plans on the company's contact page.
+- Picking a plan for a task sets **Who does it** to the plan's company.
+- Contacts with a company are shown by the company name.
+- Automatic tasks from 0.4.0 are moved to plans of their own on upgrade.
+
 ## 0.5.0
 
 - **One task for several items**: pick every unit a task is for, such as the

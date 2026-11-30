@@ -46,9 +46,16 @@ FIELDS: dict[str, dict] = {
         # item_ids: every item the task is for (furnace filters in three units); item_id is the first of them.
         "title": "text!", "item_id": "ref:items", "item_ids": "refs:items", "area_id": "ref:areas", "every": "int",
         "unit": UNITS, "next_due": "date!", "contact_id": "ref:contacts", "notes": "text", "active": "bool",
-        # cost: what it usually costs. auto: done by itself on the due date, because a subscription or
-        # service plan (named in plan) covers it.
-        "cost": "num", "auto": "bool", "plan": "text",
+        # cost: what it usually costs. plan_id: a subscription or service plan that does it, so it is
+        # logged as done by itself on each due date in the plan's season. auto and plan are from 0.4.0,
+        # kept in step for older data (auto = has a plan).
+        "cost": "num", "plan_id": "ref:plans", "auto": "bool", "plan": "text",
+    },
+    # A subscription or service plan with a company, e.g. lawn care from April to October.
+    # season_from/season_to: months 1-12 (may wrap, e.g. Nov-Feb); both empty means all year.
+    "plans": {
+        "name": "text!", "contact_id": "ref:contacts", "season_from": "int", "season_to": "int",
+        "notes": "text", "active": "bool",
     },
     "log": {
         "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "item_ids": "refs:items", "done_on": "date!",
@@ -78,12 +85,21 @@ EXTRA_COLUMNS = {
     "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT"},
 }
 DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months", "auto": False}, "projects": {"status": "planned"},
-            "documents": {"kind": "other"}, "checklist": {"status": "open"}}
+            "documents": {"kind": "other"}, "checklist": {"status": "open"}, "plans": {"active": True}}
 SQL_TYPES = {"text": "TEXT", "date": "TEXT", "num": "REAL", "int": "INTEGER", "bool": "INTEGER"}
 
 
 class Invalid(ValueError):
     """A request body that doesn't fit the fields; the message is shown to the user."""
+
+
+def in_season(plan: dict, day: date) -> bool:
+    """Whether a plan runs on that day: its season months, which may wrap the new year (Nov-Feb)."""
+    start, end = plan.get("season_from"), plan.get("season_to")
+    if not start or not end:
+        return True
+    m = day.month
+    return start <= m <= end if start <= end else m >= start or m <= end
 
 
 def add_interval(start: date, every: int, unit: str) -> date:
@@ -139,6 +155,8 @@ def clean(kind: str, body: dict, partial: bool = False) -> dict:
                 raise Invalid(f"{name} must be a number")
             if ftype == "int" and value < 0:
                 raise Invalid(f"{name} can't be negative")
+            if name in ("season_from", "season_to") and not 1 <= value <= 12:
+                raise Invalid(f"{name} must be a month from 1 to 12")
         elif ftype.startswith("refs:"):
             if not isinstance(value, list):
                 value = [value]
@@ -152,6 +170,13 @@ def clean(kind: str, body: dict, partial: bool = False) -> dict:
         else:
             value = str(value)[:20000]
         out[name] = value
+    if kind == "tasks":  # auto only follows the plan; it can't be set on its own
+        if "plan_id" in out:
+            out["auto"] = 1 if out["plan_id"] else 0
+        else:
+            out.pop("auto", None)
+    if kind == "plans" and not partial and (out.get("season_from") is None) != (out.get("season_to") is None):
+        raise Invalid("Set both months of the season, or neither for all year")
     if "item_ids" in FIELDS[kind]:
         # One item (item_id, as older pages and suggestions send) or several (item_ids): both are kept.
         if "item_ids" in body:
@@ -186,6 +211,16 @@ class Store:
                         self.db.execute(f"ALTER TABLE {kind} ADD COLUMN {name} {sql_type}")
             self.db.execute("CREATE INDEX IF NOT EXISTS log_task ON log (task_id)")
             self.db.execute("CREATE INDEX IF NOT EXISTS log_done ON log (done_on)")
+            # 0.4.0 kept the plan as text on each automatic task; it is a plan of its own now.
+            for task in self.db.execute("SELECT id, title, plan, contact_id FROM tasks "
+                                        "WHERE auto=1 AND plan_id IS NULL").fetchall():
+                name = (task["plan"] or "").strip() or f"{task['title']} plan"
+                found = self.db.execute("SELECT id FROM plans WHERE name=? AND contact_id IS ?",
+                                        (name, task["contact_id"])).fetchone()
+                plan_id = found["id"] if found else self.db.execute(
+                    "INSERT INTO plans (created, updated, name, contact_id, active) VALUES (?, ?, ?, ?, 1)",
+                    (time.time(), time.time(), name, task["contact_id"])).lastrowid
+                self.db.execute("UPDATE tasks SET plan_id=? WHERE id=?", (plan_id, task["id"]))
 
     # --- meta ----------------------------------------------------------------------
 
@@ -232,7 +267,7 @@ class Store:
                 continue
             table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
                      "project_id": "projects", "task_id": "tasks", "checklist_id": "checklist",
-                     "photo_id": "documents"}[name]
+                     "photo_id": "documents", "plan_id": "plans"}[name]
             if not self.db.execute(f"SELECT 1 FROM {table} WHERE id=?", (value,)).fetchone():
                 raise Invalid(f"{name}: no such entry (it may have been deleted)")
 
@@ -281,13 +316,16 @@ class Store:
                 self.db.execute("UPDATE documents SET checklist_id=NULL WHERE checklist_id IN "
                                 "(SELECT id FROM checklist WHERE project_id=?)", (rid,))
                 self.db.execute("DELETE FROM checklist WHERE project_id=?", (rid,))
+            if kind == "plans":
+                # Its tasks stay, done by hand from now on (auto off, so the 0.4.0 upgrade won't recreate it).
+                self.db.execute("UPDATE tasks SET auto=0 WHERE plan_id=?", (rid,))
             if kind == "documents":
                 row = self.db.execute("SELECT file, thumb FROM documents WHERE id=?", (rid,)).fetchone()
                 if row:
                     files = [f for f in (row["file"], row["thumb"]) if f]
             column = {"areas": "area_id", "items": "item_id", "contacts": "contact_id",
                       "projects": "project_id", "tasks": "task_id", "checklist": "checklist_id",
-                      "documents": "photo_id"}.get(kind)
+                      "documents": "photo_id", "plans": "plan_id"}.get(kind)
             if column:
                 for table, fields in FIELDS.items():
                     if column in fields:
@@ -347,22 +385,37 @@ class Store:
         return entry
 
     def auto_complete(self, today: date) -> list[str]:
-        """Log automatic tasks (subscription or service plan) as done on each due date up to today."""
+        """Tasks on an active plan: log each due date up to today as done, in the plan's season only.
+
+        Due dates outside the season are passed over without a log entry or cost, also for upcoming
+        dates, so the next date shown is always one the plan really runs on."""
         with self.auto_lock:
             return self._auto_complete(today.isoformat())
 
     def _auto_complete(self, t: str) -> list[str]:
         done: list[str] = []
+        plans = {p["id"]: p for p in self.all("plans")}
         for task in self.all("tasks"):
-            if not (task["active"] and task["auto"]):
+            plan = plans.get(task["plan_id"])
+            if not (task["active"] and plan and plan["active"]):
                 continue
-            for _ in range(100):  # catches up on dates missed while the app was off, within reason
-                if not task or not task["active"] or task["next_due"] > t:
+            company = self.get("contacts", plan["contact_id"]) if plan["contact_id"] else None
+            by = f" ({company['company'] or company['name']})" if company else ""
+            for _ in range(1000):  # catches up on dates missed while the app was off; daily tasks skip a winter
+                if not task or not task["active"]:
                     break
-                plan = f": {task['plan']}" if task["plan"] else ""
-                self.complete(task["id"], task["next_due"], f"Done automatically (subscription or service plan{plan})",
-                              task["cost"], None, "Automatic")
-                done.append(task["title"])
+                due = date.fromisoformat(task["next_due"])
+                if not in_season(plan, due):
+                    if not task["every"]:
+                        break  # a one-time date outside the season stays for you to decide
+                    nxt = add_interval(due, task["every"], task["unit"] or "months").isoformat()
+                    self.update("tasks", task["id"], {}, {"next_due": nxt})
+                elif task["next_due"] <= t:
+                    self.complete(task["id"], task["next_due"], f"Done automatically: {plan['name']}{by}",
+                                  task["cost"], task["contact_id"] or plan["contact_id"], "Automatic")
+                    done.append(task["title"])
+                else:
+                    break
                 task = self.get("tasks", task["id"])
         return done
 

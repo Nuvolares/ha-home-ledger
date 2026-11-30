@@ -5,8 +5,8 @@
   // --- constants -----------------------------------------------------------------
 
   const TABS = ["overview", "items", "tasks", "documents", "projects", "contacts"];
-  const KINDS = ["areas", "items", "tasks", "log", "contacts", "projects", "checklist", "documents"];
-  const TITLES = { areas: "room", items: "item", tasks: "task", log: "work done", contacts: "contact", projects: "project", checklist: "checklist step", documents: "document" };
+  const KINDS = ["areas", "items", "tasks", "log", "contacts", "plans", "projects", "checklist", "documents"];
+  const TITLES = { areas: "room", items: "item", tasks: "task", log: "work done", contacts: "contact", plans: "service plan", projects: "project", checklist: "checklist step", documents: "document" };
   const CATEGORIES = ["Appliance", "Heating & cooling", "Plumbing", "Electrical", "Roof & exterior", "Structure & interior",
     "Garden & outdoor", "Safety", "Electronics", "Furniture", "Vehicle", "Other"];
   const TRADES = ["Plumber", "Heating", "Electrician", "Roofer", "Handyman", "Gardener", "Chimney sweep", "Painter",
@@ -113,7 +113,14 @@
     catch { return `${Number(n).toFixed(2)} ${D.currency || ""}`; }
   }
   const size = (b) => (!b ? "" : b < 1024 * 1024 ? `${Math.max(1, Math.round(b / 1024))} KB` : `${(b / 1048576).toFixed(1)} MB`);
-  const nameOf = (kind, id) => { const r = id !== null && id !== undefined && ix[kind] && ix[kind].get(id); return r ? (r.name || r.title || "") : ""; };
+  const nameOf = (kind, id) => { const r = id !== null && id !== undefined && ix[kind] && ix[kind].get(id); return r ? (kind === "contacts" ? contactLabel(r) : r.name || r.title || "") : ""; };
+  // A contact by its company when it has one ("Jensen Heating"), else by the person's name.
+  const contactLabel = (c) => c.company || c.name || "";
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  const seasonText = (p) => (p.season_from && p.season_to ? `${MONTHS[p.season_from - 1].slice(0, 3)} to ${MONTHS[p.season_to - 1].slice(0, 3)}` : "all year");
+  // The active plan that does a task by itself, if any.
+  const planOf = (t) => { const p = t.plan_id && ix.plans.get(t.plan_id); return p && p.active ? p : null; };
+  const planLabel = (p) => join([p.name, nameOf("contacts", p.contact_id), seasonText(p)]);
   const fileUrl = (d, thumb) => `api/files/${d.id}${thumb ? "?thumb=1" : ""}`;
   const isImg = (d) => (d.mime || "").startsWith("image/");
 
@@ -202,12 +209,20 @@
     return { times, paid: paid.length, total, last: paid[0] || null, avg: paid.length ? total / paid.length : 0 };
   }
 
+  function planRow(p) {
+    const tasks = D.tasks.filter((t) => t.plan_id === p.id && t.active);
+    return `<li class="row"><span class="dot ${p.active ? "ok" : ""}"></span><div class="main" data-act="edit" data-kind="plans" data-id="${p.id}">
+      <div class="title">${esc(p.name)}</div><div class="meta">${esc(join([seasonText(p), p.active ? plural(tasks.length, "task") : "ended", p.notes]))}</div>
+      ${tasks.length ? `<div class="meta">${esc(tasks.map((t) => t.title).join(", "))}</div>` : ""}</div></li>`;
+  }
+
   function taskRow(t, showItem = true) {
     const st = taskState(t);
     const last = taskCosts(t).last;
     const where = join([showItem && itemNames(t), nameOf("areas", t.area_id), every(t), nameOf("contacts", t.contact_id),
       t.cost !== null && t.cost !== undefined ? `about ${money(t.cost)}` : last && `last ${money(last.cost)}`]);
-    const auto = t.auto && t.active ? `<span class="badge accent" title="${esc(`Logged as done on the due date${t.plan ? ` (${t.plan})` : ""}`)}">Automatic</span>` : "";
+    const plan = t.active && planOf(t);
+    const auto = plan ? `<span class="badge accent" title="${esc(`Done automatically: ${planLabel(plan)}`)}">Automatic</span>` : "";
     return `<li class="row"><span class="dot ${st}"></span>
       <div class="main" data-act="edit" data-kind="tasks" data-id="${t.id}"><div class="title">${esc(t.title)}</div><div class="meta">${esc(where)}</div></div>
       <div class="end">${auto}<span class="badge ${st}" title="${esc(fmtD(t.next_due))}">${esc(dueText(t))}</span>${t.active ? btn("Done", "done", { id: t.id }, "small") : ""}</div></li>`;
@@ -503,6 +518,7 @@
       if (!c) return null;
       const items = D.items.filter((i) => i.contact_id === id).sort(byName);
       const tasks = D.tasks.filter((t) => t.contact_id === id && t.active);
+      const plans = D.plans.filter((p) => p.contact_id === id).sort((a, b) => b.active - a.active || byName(a, b));
       const log = D.log.filter((l) => l.contact_id === id);
       const projects = D.projects.filter((p) => p.contact_id === id);
       const spent = sum(log.map((l) => l.cost)) + sum(projects.map((p) => p.cost));
@@ -517,6 +533,8 @@
           ["Address", c.address && `<span style="white-space:pre-wrap">${esc(c.address)}</span>`], ["Paid in total", spent ? esc(money(spent)) : ""]]) || "")
           + (c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ""))}
         ${items.length ? card("Looks after", `<div class="grid">${items.map(itemCard).join("")}</div>`) : ""}
+        ${card("Subscriptions and service plans", plans.length ? list(plans.map(planRow)) : empty("A plan this company runs for you, such as lawn care from April to October. Tasks on it are logged as done by themselves."),
+          btn("Add plan", "new", { kind: "plans", contact: id }, "small"), plans.length || null)}
         ${tasks.length ? card("Maintenance", list(tasks.map((t) => taskRow(t)))) : ""}
         ${card("Work done", log.length ? list(log.map((l) => logRow(l))) : empty("Nothing logged for this contact yet."), "", log.length || null)}
         ${projects.length ? card("Projects", list(projects.map(projectRow))) : ""}
@@ -590,6 +608,13 @@
   $("#dialog-body").addEventListener("change", (e) => {
     const el = e.target;
     const body = $("#dialog-body");
+    if (el.name === "plan_id") {
+      // The plan's company does the work.
+      const p = ix.plans.get(Number(el.value));
+      const who = $("#dialog-form").elements.contact_id;
+      if (p && p.contact_id && who) who.value = String(p.contact_id);
+      return;
+    }
     if (el.dataset.pickAll !== undefined) {
       body.querySelectorAll(`[data-pick="${el.dataset.pickAll}"]`).forEach((b) => { b.checked = el.checked; });
     } else if (el.dataset.pick !== undefined) {
@@ -623,8 +648,7 @@
     tasks: [F("title", "Task", "text", { req: 1, wide: 1, ph: "e.g. Replace the furnace filter" }), F("item_ids", "For items", "refs:items", { wide: 1 }),
       F("area_id", "Room", "ref:areas"), F("every", "Repeat every", "repeat"), F("next_due", "Next due", "date", { req: 1 }),
       F("cost", "Usual cost", "num"), F("contact_id", "Who does it", "ref:contacts"),
-      F("auto", "Done automatically on the due date: a subscription or service plan covers it", "bool"),
-      F("plan", "Subscription or service plan", "text", { wide: 1, ph: "e.g. Husqvarna Care, boiler service contract" }),
+      F("plan_id", "Subscription or service plan", "plan", { wide: 1 }),
       F("notes", "Notes", "textarea", { wide: 1 }),
       F("active", "Active (clear to pause this task)", "bool", { editOnly: 1 })],
     log: [F("title", "What was done", "text", { req: 1, wide: 1 }), F("done_on", "Date", "date", { req: 1 }), F("cost", "Cost", "num"),
@@ -632,6 +656,10 @@
       F("notes", "Notes", "textarea", { wide: 1 })],
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
       F("email", "Email", "email"), F("website", "Website", "url"), F("address", "Address", "textarea", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
+    plans: [F("name", "Plan", "text", { req: 1, wide: 1, ph: "e.g. Lawn care, Boiler service contract" }),
+      F("contact_id", "Company", "ref:contacts", { wide: 1 }),
+      F("season_from", "Runs from", "month"), F("season_to", "Until", "month"),
+      F("notes", "Notes", "textarea", { wide: 1 }), F("active", "Active (clear when the plan ends)", "bool", { editOnly: 1 })],
     projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("with_checklist", "Start with the standard checklist (permits, quotes, inspections and more)", "bool", { newOnly: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Cost", "num"),
       F("area_id", "Room", "ref:areas"), F("item_id", "Item", "ref:items"), F("started_on", "Started", "date"), F("finished_on", "Finished", "date"),
       F("contact_id", "Contractor", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
@@ -674,9 +702,18 @@
       input = `<select id="${id}" name="${f.k}">${opts.map(([k, l]) => `<option value="${esc(k)}"${k === val ? " selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
     } else if (f.t.startsWith("ref:")) {
       const kind = f.t.slice(4);
-      const recs = [...D[kind]].sort(byName);
+      // Contacts by company first: "Jensen Heating (Mara Jensen)".
+      const label = (r) => (kind === "contacts" ? (r.company ? (r.name && r.name !== r.company ? `${r.company} (${r.name})` : r.company) : r.name) : r.name || r.title);
+      const recs = [...D[kind]].sort((a, b) => String(label(a)).localeCompare(String(label(b)), undefined, { sensitivity: "base" }));
       input = `<select id="${id}" name="${f.k}"><option value="">None</option>${recs.map((r) =>
-        `<option value="${r.id}"${r.id === v ? " selected" : ""}>${esc(r.name || r.title)}</option>`).join("")}</select>`;
+        `<option value="${r.id}"${r.id === v ? " selected" : ""}>${esc(label(r))}</option>`).join("")}</select>`;
+    } else if (f.t === "month") {
+      input = `<select id="${id}" name="${f.k}"><option value="">All year</option>${MONTHS.map((m, i) => `<option value="${i + 1}"${i + 1 === v ? " selected" : ""}>${m}</option>`).join("")}</select>`;
+    } else if (f.t === "plan") {
+      const plans = D.plans.filter((p) => p.active || p.id === v).sort(byName);
+      input = `<select id="${id}" name="${f.k}"><option value="">None: I mark it done myself</option>${plans.map((p) =>
+        `<option value="${p.id}"${p.id === v ? " selected" : ""}>${esc(planLabel(p))}</option>`).join("")}</select>
+        <p class="hint">${plans.length ? "On a plan, the task is logged as done by itself on each due date in the plan's season, with its usual cost. " : ""}Add plans on the company's contact page.</p>`;
     } else if (f.t === "list") {
       input = `<input id="${id}" name="${f.k}" value="${esc(val)}" list="${id}-list" autocomplete="off"><datalist id="${id}-list">${f.list.map((o) => `<option value="${esc(o)}">`).join("")}</datalist>`;
     } else if (f.t === "repeat") {
@@ -732,7 +769,7 @@
       const s = el.value.trim();
       if (f.req && !s) throw new Error(`${f.l} is required.`);
       if (f.t === "num" && s && !Number.isFinite(Number(s))) throw new Error(`${f.l} must be a number.`);
-      out[f.k] = s === "" ? null : f.t === "num" || f.t === "hidden" || f.t === "step" || f.t.startsWith("ref:") ? Number(s) : s;
+      out[f.k] = s === "" ? null : f.t === "num" || f.t === "hidden" || f.t === "step" || f.t === "plan" || f.t === "month" || f.t.startsWith("ref:") ? Number(s) : s;
     }
     return out;
   }
@@ -744,8 +781,9 @@
       item_ids: item ? [item.id] : [],
       area_id: item ? item.area_id : d.area && d.area !== "all" && d.area !== "none" ? Number(d.area) : null,
       project_id: d.project ? Number(d.project) : null,
-      contact_id: item ? item.contact_id : null,
+      contact_id: d.contact ? Number(d.contact) : item ? item.contact_id : null,
     };
+    if (d.kind === "plans") rec.active = true;
     if (d.kind === "tasks") Object.assign(rec, { every: 1, unit: "years", next_due: D.today });
     if (d.kind === "log") rec.done_on = D.today;
     if (d.kind === "projects") Object.assign(rec, { status: "planned", with_checklist: D.checklist_template.length > 0 });
@@ -764,6 +802,7 @@
     if (kind === "tasks") return `Delete the task "${name}"? Work already logged for it stays in the history.`;
     if (kind === "areas") return `Delete the room ${name}? Items in it stay, without a room.`;
     if (kind === "projects") return `Delete the project ${name} and its checklist? Its documents stay, without the link.`;
+    if (kind === "plans") return `Delete the plan ${name}? Its tasks stay; you then mark them done yourself.`;
     if (kind === "checklist") return `Delete the step "${name}"? Files attached to it stay with the project.`;
     return `Delete ${name}?`;
   }
