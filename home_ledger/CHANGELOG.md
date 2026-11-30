@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- Checklist steps marked **Not required** no longer count: the progress shows
+  done steps out of the steps that still matter (5/12 instead of 5/15).
+
 ## 0.2.1
 
 - Checklist steps marked **Not required** are hidden. **Show not required

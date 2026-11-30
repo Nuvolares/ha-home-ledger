@@ -48,8 +48,8 @@ adding the project.
 
 - Select the box in front of a step to tick it off. The date is noted.
 - **Not required** settles a step that doesn't apply, such as the permit
-  for a small repair. It counts towards the progress and is hidden
-  from the list. **Show not required steps** below the checklist brings them
+  for a small repair. It drops out of the count (5/12 instead of
+  5/15) and is hidden from the list. **Show not required steps** below the checklist brings them
   back into view; select **Required** on one to put it back on the list.
 - **Attach** uploads a file for that step, for example the approved permit,
   a quote or the inspection report. It is listed with the project's

@@ -223,7 +223,9 @@
     const steps = D.checklist.filter((s) => s.project_id === projectId);
     const done = steps.filter((s) => s.status === "done").length;
     const nn = steps.filter((s) => s.status === "not_needed").length;
-    return { total: steps.length, done, nn, settled: done + nn, open: steps.length - done - nn };
+    // Steps marked "Not required" don't count: total is the steps that still matter.
+    const total = steps.length - nn;
+    return { all: steps.length, total, done, nn, open: total - done };
   }
 
   function projectRow(p) {
@@ -232,7 +234,7 @@
     const pr = progress(p.id);
     return `<li class="row"><span class="dot ${cls}"></span><div class="main" data-go="projects/${p.id}"><div class="title">${esc(p.title)}</div>
       <div class="meta">${esc(join([STATUS_LABEL[p.status], nameOf("areas", p.area_id), nameOf("items", p.item_id), nameOf("contacts", p.contact_id), dates]))}</div></div>
-      <div class="end">${pr.total ? `<span class="badge ${pr.open ? "" : "ok"}" title="Checklist: ${pr.done} done, ${pr.nn} not required, ${pr.open} to go">${pr.settled}/${pr.total}</span>` : ""}${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+      <div class="end">${pr.all ? `<span class="badge ${pr.open ? "" : "ok"}" title="Checklist: ${pr.done} done, ${pr.open} to go${pr.nn ? `, ${pr.nn} not required` : ""}">${pr.done}/${pr.total}</span>` : ""}${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
   }
 
   // The kind of document a step usually produces, picked when attaching a file to it.
@@ -454,14 +456,14 @@
       const head = detailHead("projects", p.title, esc(STATUS_LABEL[p.status]),
         btn("Edit", "edit", { kind: "projects", id }) + btn("Delete", "del", { kind: "projects", id }, "danger"));
       const checklist = steps.length
-        ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.total}" aria-valuenow="${pr.settled}">
-            <span class="done" style="width:${(100 * pr.done) / pr.total}%"></span><span class="nn" style="width:${(100 * pr.nn) / pr.total}%"></span></div>
-          <p class="muted small" style="margin:6px 0 4px">${esc(join([`${pr.done} done`, pr.nn && `${pr.nn} not required`, pr.open ? `${pr.open} to go` : "all settled"]))}</p>
+        ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.total}" aria-valuenow="${pr.done}">
+            <span class="done" style="width:${pr.total ? (100 * pr.done) / pr.total : 0}%"></span></div>
+          <p class="muted small" style="margin:6px 0 4px">${esc(join([`${pr.done} of ${pr.total} done`, pr.open ? `${pr.open} to go` : "all done"]))}</p>
           ${shown.length ? list(shown.map(stepRow)) : empty("Every step is marked as not required.")}
           ${pr.nn ? `<div class="toolbar">${btn(S.showNN ? "Hide not required steps" : `Show ${plural(pr.nn, "not required step")}`, "toggleNN", {}, "small ghost")}</div>` : ""}`
         : `${empty("No checklist for this project yet.")}<div class="toolbar">${btn("Add the standard checklist", "addTemplate", { id }, "primary small")}</div>`;
       return `${head}<div class="cols">
-        ${card("Checklist", checklist, btn("Add step", "new", { kind: "checklist", project: id }, "small"), steps.length ? `${pr.settled}/${pr.total}` : null, "span-all")}
+        ${card("Checklist", checklist, btn("Add step", "new", { kind: "checklist", project: id }, "small"), steps.length ? `${pr.done}/${pr.total}` : null, "span-all")}
         ${card("Details", (facts([["Status", esc(STATUS_LABEL[p.status])], ["Room", esc(nameOf("areas", p.area_id))], ["Item", link("items", p.item_id)],
           ["Contractor", link("contacts", p.contact_id)], ["Started", esc(fmtD(p.started_on))], ["Finished", esc(fmtD(p.finished_on))], ["Cost", esc(money(p.cost))]]) || "")
           + (p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""))}
