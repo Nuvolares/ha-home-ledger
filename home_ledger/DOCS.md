@@ -215,7 +215,9 @@ before they end.
 - `notify_services`: notify services that get the same messages, such as
   `notify.mobile_app_my_phone`.
 - `warranty_notice_days`: days before a warranty ends to notify (0 = off).
-- `max_upload_mb`: largest file that can be uploaded.
+- `max_upload_mb`: largest file that can be uploaded. Files go up in pieces of
+  at most 4 MB, so proxies that limit request sizes (Home Assistant's
+  ingress, NGINX, Cloudflare) don't get in the way.
 - `log_level`: how much detail goes into the log.
 - `image_search_key`: optional Brave Search API key for photos found online
   (see Item photos).

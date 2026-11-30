@@ -7,6 +7,7 @@ import mimetypes
 import os
 import re
 import tempfile
+import time
 import uuid
 import zipfile
 from datetime import date
@@ -312,11 +313,75 @@ def make_thumb(source: Path, target: Path) -> bool:
         return False
 
 
+UPLOAD_TOKEN = re.compile(r"^[0-9a-f]{32}$")
+UPLOAD_PREFIX = ".upload-"
+
+
+def upload_limit(app: web.Application) -> int:
+    return int(app["opts"]["max_upload_mb"]) * 1024 * 1024
+
+
+def too_large(limit: int) -> Invalid:
+    return Invalid(f"The file is larger than {limit // (1024 * 1024)} MB (see max_upload_mb in the app's options)")
+
+
+def stored_path(original: str) -> Path:
+    ext = re.sub(r"[^a-z0-9]", "", Path(original).suffix.lower())[:8]
+    return FILES_DIR / f"{uuid.uuid4().hex}{'.' + ext if ext else ''}"
+
+
+async def api_upload_piece(request: web.Request) -> web.Response:
+    """One piece of a file, sent before the document itself.
+
+    Proxies in front of Home Assistant (its ingress, NGINX, Cloudflare) may refuse large requests, so the
+    page sends files in pieces small enough for them. A piece sent again (after a failed try) overwrites
+    from its offset.
+    """
+    token = request.match_info["token"]
+    if not UPLOAD_TOKEN.match(token):
+        raise web.HTTPNotFound()
+    try:
+        offset = int(request.query.get("offset", "0"))
+    except ValueError:
+        raise Invalid("offset must be a number")
+    limit = upload_limit(request.app)
+    path = FILES_DIR / f"{UPLOAD_PREFIX}{token}"
+    have = path.stat().st_size if path.exists() else 0
+    if not 0 <= offset <= have:
+        raise Invalid("The upload's pieces arrived out of order. Try again.")
+    FILES_DIR.mkdir(parents=True, exist_ok=True)
+    size = offset
+    with path.open("r+b" if path.exists() else "wb") as fh:
+        fh.truncate(offset)
+        fh.seek(offset)
+        while chunk := await request.content.read(256 * 1024):
+            size += len(chunk)
+            if size > limit:
+                fh.close()
+                path.unlink(missing_ok=True)
+                raise too_large(limit)
+            fh.write(chunk)
+    return web.json_response({"size": size})
+
+
+def drop_stale_uploads() -> None:
+    """Pieces of uploads that were never finished, after a day."""
+    cutoff = time.time() - 86400
+    for path in FILES_DIR.glob(f"{UPLOAD_PREFIX}*"):
+        try:
+            if path.stat().st_mtime < cutoff:
+                path.unlink()
+        except FileNotFoundError:
+            pass
+
+
 async def api_upload(request: web.Request) -> web.Response:
-    limit = int(request.app["opts"]["max_upload_mb"]) * 1024 * 1024
+    """A document: its file sent along (one request), or put together from pieces sent before (upload)."""
+    limit = upload_limit(request.app)
     fields: dict = {}
     stored: Path | None = None
     original = mime = None
+    token = sent_name = sent_type = None
     size = 0
     try:
         reader = await request.multipart()
@@ -329,19 +394,34 @@ async def api_upload(request: web.Request) -> web.Response:
                 if stored:
                     raise Invalid("one file at a time")
                 original = Path(part.filename).name[:200]
-                ext = re.sub(r"[^a-z0-9]", "", Path(original).suffix.lower())[:8]
-                stored = FILES_DIR / f"{uuid.uuid4().hex}{'.' + ext if ext else ''}"
+                stored = stored_path(original)
                 mime = mimetypes.guess_type(original)[0] or part.headers.get("Content-Type") \
                     or "application/octet-stream"
                 with stored.open("wb") as fh:
                     while chunk := await part.read_chunk(256 * 1024):
                         size += len(chunk)
                         if size > limit:
-                            raise Invalid(f"The file is larger than {limit // (1024 * 1024)} MB "
-                                          "(see max_upload_mb in the app's options)")
+                            raise too_large(limit)
                         fh.write(chunk)
+            elif part.name == "upload":
+                token = (await part.text()).strip()
+            elif part.name == "filename":
+                sent_name = (await part.text()).strip()
+            elif part.name == "content_type":
+                sent_type = (await part.text()).strip()[:100]
             elif part.name in FIELDS["documents"]:
                 fields[part.name] = (await part.text())[:20000]
+        if token and not stored:
+            pieces = FILES_DIR / f"{UPLOAD_PREFIX}{token}"
+            if not UPLOAD_TOKEN.match(token) or not pieces.is_file():
+                raise Invalid("The upload wasn't found (it may have expired). Try again.")
+            original = Path(sent_name or "file").name[:200] or "file"
+            stored = stored_path(original)
+            pieces.rename(stored)
+            size = stored.stat().st_size
+            if size > limit:
+                raise too_large(limit)
+            mime = mimetypes.guess_type(original)[0] or sent_type or "application/octet-stream"
         if not stored:
             raise Invalid("no file was sent")
         if not fields.get("title"):
@@ -566,6 +646,8 @@ async def auto_tasks(app: web.Application) -> None:
     """Tasks covered by a subscription or service plan are logged as done on their due date."""
     while True:
         try:
+            await asyncio.to_thread(drop_stale_uploads)
+        try:
             done = await asyncio.to_thread(app["store"].auto_complete, today(app))
             if done:
                 log.info("Done automatically: %s", ", ".join(done))
@@ -613,6 +695,7 @@ def main() -> None:
     r.add_get("/api/all", api_all)
     r.add_get("/api/export.zip", api_export)
     r.add_post("/api/documents", api_upload)
+    r.add_put("/api/uploads/{token}", api_upload_piece)
     r.add_get("/api/files/{id}", api_file)
     r.add_post("/api/tasks/{id}/done", api_done)
     r.add_post("/api/tasks/{id}/skip", api_skip)

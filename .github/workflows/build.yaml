@@ -170,6 +170,21 @@ jobs:
           curl -sf -X DELETE $B/api/documents/$PIC > /dev/null
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); i=[x for x in d['items'] if x['id']==$ITEM][0]; assert i['photo_id'] is None, i"
 
+          # uploads in pieces (for proxies that refuse large requests): a piece sent again overwrites from its offset
+          python -c "import os; open('/tmp/big.bin','wb').write(os.urandom(3000000))"
+          head -c 1000000 /tmp/big.bin > /tmp/p1; tail -c +1000001 /tmp/big.bin > /tmp/p2
+          TOK=0123456789abcdef0123456789abcdef
+          curl -sf -X PUT --data-binary @/tmp/p1 "$B/api/uploads/$TOK?offset=0" | grep -q '"size": 1000000'
+          curl -sf -X PUT --data-binary @/tmp/p2 "$B/api/uploads/$TOK?offset=1000000" > /dev/null
+          curl -sf -X PUT --data-binary @/tmp/p2 "$B/api/uploads/$TOK?offset=1000000" | grep -q '"size": 3000000'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary @/tmp/p1 "$B/api/uploads/fedcba9876543210fedcba9876543210?offset=5")" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT --data-binary @/tmp/p1 "$B/api/uploads/nope?offset=0")" = 404
+          BIG=$(curl -sf -F "upload=$TOK" -F "filename=Manual big.pdf" -F "content_type=application/pdf" -F "title=Big manual" -F "kind=manual" $B/api/documents | python -c "import json,sys; r=json.load(sys.stdin); assert r['size'] == 3000000 and r['mime'] == 'application/pdf' and r['original_name'] == 'Manual big.pdf' and r['kind'] == 'manual', r; print(r['id'])")
+          curl -sf -o /tmp/back.bin $B/api/files/$BIG && cmp /tmp/big.bin /tmp/back.bin
+          test "$(curl -s -o /dev/null -w '%{http_code}' -F "upload=$TOK" -F "filename=x.pdf" $B/api/documents)" = 400
+          test -z "$(ls -A /tmp/hl/files | grep '^\.upload-')"
+          curl -sf -X DELETE $B/api/documents/$BIG > /dev/null
+
           # export, then delete: the item takes its tasks along; the history and photo stay
           curl -sf -o /tmp/export.zip $B/api/export.zip
           python -c "import zipfile,json; z=zipfile.ZipFile('/tmp/export.zip'); n=z.namelist(); assert 'home-ledger.json' in n and any(x.endswith('plate.png') for x in n), n; d=json.loads(z.read('home-ledger.json')); assert len(d['items']) == 8"
@@ -317,10 +332,14 @@ jobs:
 
           # a refused key is reported
           kill $APP; wait $APP || true
-          echo '{"image_search_key": "wrong"}' > /tmp/hlq/options.json
+          echo '{"image_search_key": "wrong", "max_upload_mb": 1}' > /tmp/hlq/options.json
           HL_DATA_DIR=/tmp/hlq python main.py &
           for i in $(seq 1 30); do curl -sf $B/api/all > /dev/null && break; sleep 1; done
           curl -s $B/api/items/1/photo/search | grep -q "refused the API key"
+          # max_upload_mb also holds for uploads in pieces
+          python -c "open('/tmp/mb.bin','wb').write(b'x' * 1100000)"
+          curl -s -X PUT --data-binary @/tmp/mb.bin "$B/api/uploads/abcdefabcdefabcdefabcdefabcdefab?offset=0" > /tmp/mb.out || true
+          test ! -e /tmp/hlq/files/.upload-abcdefabcdefabcdefabcdefabcdefab
           for i in $(seq 1 10); do curl -sf $B/api/all | grep -q '"photo_error": "Brave' && break; sleep 1; done
           curl -sf $B/api/all | grep -q '"photo_error": "Brave'
           echo "photos ok"

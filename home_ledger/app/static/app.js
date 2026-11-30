@@ -1004,7 +1004,7 @@
           const fd = new FormData();
           for (const [k, v] of Object.entries(values)) if (v !== null && v !== undefined) fd.append(k, v);
           fd.append("file", file);
-          saved = await api("POST", "api/documents", fd);
+          saved = await uploadDoc(fd);
         } else {
           const photo = kind === "items" && checkPhoto(form.elements.photo.files[0]);
           if (kind === "log") checkFile(form.elements.invoice.files[0]);
@@ -1063,7 +1063,7 @@
     fd.append("item_id", item.id);
     fd.append("doc_date", D.today);
     fd.append("file", file);
-    const doc = await api("POST", "api/documents", fd);
+    const doc = await uploadDoc(fd);
     if (!doc.has_thumb) return [item, "Saved, but this picture can't be shown as a preview. JPEG, PNG or WebP work best."];
     return [await api("PUT", `api/items/${item.id}`, { photo_id: doc.id }), ""];
   }
@@ -1127,6 +1127,38 @@
     return file || null;
   }
 
+  // Uploads a document (a FormData with its fields and "file"). The file goes up in pieces first: a proxy
+  // in front of Home Assistant (its ingress, NGINX, Cloudflare) may refuse large requests with 413, and
+  // then the pieces get smaller until they pass.
+  const MIN_PIECE = 256 * 1024;
+  let pieceSize = local.get("pieceSize", 4 * 1048576);
+  async function uploadDoc(fd) {
+    const file = fd.get("file");
+    const token = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    let offset = 0;
+    do {
+      const piece = file.slice(offset, offset + pieceSize);
+      const r = await fetch(`api/uploads/${token}?offset=${offset}`, { method: "PUT", body: piece, headers: { "Content-Type": "application/octet-stream" } });
+      if (r.status === 413 && pieceSize > MIN_PIECE) {
+        pieceSize = Math.max(MIN_PIECE, Math.floor(pieceSize / 2));
+        local.set("pieceSize", pieceSize);
+        continue;
+      }
+      if (!r.ok) {
+        let msg = null;
+        try { msg = (await r.json()).error; } catch { /* not JSON: from a proxy */ }
+        throw new Error(msg || (r.status === 413 ? "A proxy in front of Home Assistant refused the upload as too large."
+          : `The server answered ${r.status} ${r.statusText}`));
+      }
+      offset += piece.size;
+    } while (offset < file.size);
+    fd.delete("file");
+    fd.append("upload", token);
+    fd.append("filename", file.name);
+    fd.append("content_type", file.type || "");
+    return api("POST", "api/documents", fd);
+  }
+
   // Stores an invoice or receipt with a work entry and the same items. Returns a note if it failed.
   async function attachToLog(entry, file) {
     const fd = new FormData();
@@ -1137,7 +1169,7 @@
     fd.append("item_ids", itemsOf(entry).join(","));
     fd.append("file", file);
     try {
-      await api("POST", "api/documents", fd);
+      await uploadDoc(fd);
       return "";
     } catch (err) {
       return `Saved, but not the file: ${err.message}`;

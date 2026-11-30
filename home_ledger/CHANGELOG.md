@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.1
+
+- Uploads no longer fail with "413 Content Too Large" when a proxy in front
+  of Home Assistant (its ingress, NGINX, Cloudflare) limits request sizes:
+  files now go up in pieces, which get smaller if a proxy still refuses
+  them. `max_upload_mb` still sets the largest file.
+
 ## 0.12.0
 
 - **Subscriptions and services** on the overview: every active plan with its
