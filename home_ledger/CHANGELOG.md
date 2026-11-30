@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0
+
+- **Project checklists**: every new project starts with a checklist of the
+  usual steps: permit needed?, quotes, contractor license and insurance,
+  contract, permit application and approval, neighbors or HOA, materials,
+  inspections, final walkthrough, final invoice, filing the paperwork. Tick
+  steps off or mark them **Not required**; the project shows its progress.
+- Add, rename, remove or note steps per project, and change the standard
+  checklist under Settings (the gear). Projects created before this version
+  can get the standard checklist with one select.
+- **Attach** files to a checklist step, such as the permit to *Permit
+  approved*. The document kind is picked from the step (permit, quote,
+  contract, invoice, inspection report).
+- New document kinds: Permit, Quote and Contract.
+
 ## 0.1.0
 
 - First version: inventory of the things in your home, a maintenance schedule

@@ -11,7 +11,27 @@ from pathlib import Path
 # A trailing "!" means required.
 UNITS = ["days", "weeks", "months", "years"]
 STATUSES = ["planned", "in_progress", "done"]
-DOC_KINDS = ["photo", "manual", "warranty", "receipt", "invoice", "inspection", "plan", "insurance", "other"]
+STEP_STATUSES = ["open", "done", "not_needed"]
+DOC_KINDS = ["photo", "manual", "warranty", "receipt", "invoice", "inspection", "plan", "insurance", "permit",
+             "quote", "contract", "other"]
+# Added to every new project unless switched off; editable under Settings in the app.
+DEFAULT_CHECKLIST = [
+    "Define the scope and budget",
+    "Check whether a permit is needed",
+    "Get quotes",
+    "Check the contractor's license and insurance",
+    "Sign the contract",
+    "Apply for the permit",
+    "Permit approved",
+    "Tell the neighbors, HOA or landlord",
+    "Order materials",
+    "Schedule the work",
+    "Inspections passed",
+    "Final walkthrough and snag list",
+    "Final invoice paid",
+    "File warranties, manuals and the final permit",
+    "Update the inventory and home insurance",
+]
 
 FIELDS: dict[str, dict] = {
     "areas": {"name": "text!", "notes": "text"},
@@ -37,9 +57,13 @@ FIELDS: dict[str, dict] = {
         "contact_id": "ref:contacts", "started_on": "date", "finished_on": "date", "cost": "num",
         "notes": "text",
     },
+    "checklist": {
+        "project_id": "ref:projects!", "title": "text!", "status": STEP_STATUSES, "sort": "int",
+        "done_on": "date", "notes": "text",
+    },
     "documents": {
         "title": "text!", "kind": DOC_KINDS, "item_id": "ref:items", "project_id": "ref:projects",
-        "doc_date": "date", "notes": "text",
+        "checklist_id": "ref:checklist", "doc_date": "date", "notes": "text",
     },
 }
 # Set by the server only, never from a request body.
@@ -48,7 +72,7 @@ EXTRA_COLUMNS = {
     "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT"},
 }
 DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months"}, "projects": {"status": "planned"},
-            "documents": {"kind": "other"}}
+            "documents": {"kind": "other"}, "checklist": {"status": "open"}}
 SQL_TYPES = {"text": "TEXT", "date": "TEXT", "num": "REAL", "int": "INTEGER", "bool": "INTEGER"}
 
 
@@ -158,7 +182,8 @@ class Store:
     # --- generic records ----------------------------------------------------------
 
     def all(self, kind: str) -> list[dict]:
-        order = {"log": "done_on DESC, id DESC", "tasks": "next_due, id"}.get(kind, "id")
+        order = {"log": "done_on DESC, id DESC", "tasks": "next_due, id",
+                 "checklist": "project_id, sort, id"}.get(kind, "id")
         with self.lock:
             return [dict(r) for r in self.db.execute(f"SELECT * FROM {kind} ORDER BY {order}")]
 
@@ -172,7 +197,7 @@ class Store:
             if value is None or not name.endswith("_id"):
                 continue
             table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
-                     "project_id": "projects", "task_id": "tasks"}[name]
+                     "project_id": "projects", "task_id": "tasks", "checklist_id": "checklist"}[name]
             if not self.db.execute(f"SELECT 1 FROM {table} WHERE id=?", (value,)).fetchone():
                 raise Invalid(f"{name}: no such entry (it may have been deleted)")
 
@@ -205,18 +230,52 @@ class Store:
             if kind == "items":
                 # Its maintenance goes with it; the history and documents stay, just unlinked.
                 self.db.execute("DELETE FROM tasks WHERE item_id=?", (rid,))
+            if kind == "projects":
+                # Its checklist goes with it; documents stay, unlinked from the project and its steps.
+                self.db.execute("UPDATE documents SET checklist_id=NULL WHERE checklist_id IN "
+                                "(SELECT id FROM checklist WHERE project_id=?)", (rid,))
+                self.db.execute("DELETE FROM checklist WHERE project_id=?", (rid,))
             if kind == "documents":
                 row = self.db.execute("SELECT file, thumb FROM documents WHERE id=?", (rid,)).fetchone()
                 if row:
                     files = [f for f in (row["file"], row["thumb"]) if f]
             column = {"areas": "area_id", "items": "item_id", "contacts": "contact_id",
-                      "projects": "project_id", "tasks": "task_id"}.get(kind)
+                      "projects": "project_id", "tasks": "task_id", "checklist": "checklist_id"}.get(kind)
             if column:
                 for table, fields in FIELDS.items():
                     if column in fields:
                         self.db.execute(f"UPDATE {table} SET {column}=NULL WHERE {column}=?", (rid,))
             self.db.execute(f"DELETE FROM {kind} WHERE id=?", (rid,))
         return files
+
+    # --- project checklists -----------------------------------------------------------
+
+    def checklist_template(self) -> list[str]:
+        saved = self.get_meta("checklist_template")
+        return json.loads(saved) if saved is not None else list(DEFAULT_CHECKLIST)
+
+    def add_checklist(self, project_id: int, titles: list[str]) -> int:
+        """Add steps to a project, after its own ones; steps it already has are left out."""
+        with self.lock:
+            rows = self.db.execute("SELECT title, sort FROM checklist WHERE project_id=?", (project_id,)).fetchall()
+        have = {r["title"].strip().lower() for r in rows}
+        sort = max((r["sort"] or 0 for r in rows), default=0)
+        added = 0
+        for title in titles:
+            title = title.strip()
+            if not title or title.lower() in have:
+                continue
+            sort += 10
+            have.add(title.lower())
+            self.create("checklist", {"project_id": project_id, "title": title[:500], "status": "open",
+                                      "sort": sort, "done_on": None, "notes": None})
+            added += 1
+        return added
+
+    def next_sort(self, project_id: int) -> int:
+        with self.lock:
+            row = self.db.execute("SELECT MAX(sort) FROM checklist WHERE project_id=?", (project_id,)).fetchone()
+        return (row[0] or 0) + 10
 
     # --- maintenance ----------------------------------------------------------------
 

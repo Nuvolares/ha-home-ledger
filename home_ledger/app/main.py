@@ -38,7 +38,7 @@ DEFAULT_OPTIONS = {
 }
 
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1", "::1"}  # Supervisor ingress proxy + local checks
-EDITABLE = {"areas", "items", "tasks", "log", "contacts", "projects", "documents"}
+EDITABLE = {"areas", "items", "tasks", "log", "contacts", "projects", "checklist", "documents"}
 CREATABLE = EDITABLE - {"documents"}  # documents are created by uploading a file
 # Shown in the browser; anything else is downloaded. Never HTML or SVG: they could run scripts
 # on Home Assistant's own address.
@@ -149,6 +149,7 @@ async def api_all(request: web.Request) -> web.Response:
         "ha": None if DEMO else {"connected": ha.connected, "error": ha.last_error},
         "demo": DEMO,
         "user": user_name(request),
+        "checklist_template": store.checklist_template(),
     })
     return web.json_response(data, headers={"Cache-Control": "no-store"})
 
@@ -163,18 +164,41 @@ def kind_of(request: web.Request, allowed: set[str]) -> str:
 async def api_create(request: web.Request) -> web.Response:
     kind = kind_of(request, CREATABLE)
     body = await body_json(request)
+    store: Store = request.app["store"]
     values = clean(kind, body)
     if kind == "log" and not values.get("done_by"):
         values["done_by"] = user_name(request)
-    record = await asyncio.to_thread(request.app["store"].create, kind, values)
+    if kind == "checklist":
+        step_dates(request, values, None)
+        if values.get("sort") is None and values.get("project_id"):
+            values["sort"] = await asyncio.to_thread(store.next_sort, values["project_id"])
+    record = await asyncio.to_thread(store.create, kind, values)
+    if kind == "projects" and body.get("with_checklist", True):
+        # A new project starts with the checklist template (permits, quotes, inspections, ...).
+        await asyncio.to_thread(store.add_checklist, record["id"], store.checklist_template())
     changed(request)
     return web.json_response(record, status=201)
+
+
+def step_dates(request: web.Request, values: dict, old: dict | None) -> None:
+    """A checklist step gets the date it was ticked off, unless one was given."""
+    if "status" not in values:
+        return
+    if values["status"] == "open":
+        values["done_on"] = None
+    elif not values.get("done_on") and not (old and old["status"] == values["status"] and old["done_on"]):
+        values["done_on"] = today(request.app).isoformat()
 
 
 async def api_update(request: web.Request) -> web.Response:
     kind = kind_of(request, EDITABLE)
     rid = record_id(request)
     values = clean(kind, await body_json(request), partial=True)
+    if kind == "checklist":
+        old = await asyncio.to_thread(request.app["store"].get, "checklist", rid)
+        if old is None:
+            raise web.HTTPNotFound()
+        step_dates(request, values, old)
     record = await asyncio.to_thread(request.app["store"].update, kind, rid, values)
     if record is None:
         raise web.HTTPNotFound()
@@ -217,6 +241,27 @@ async def api_skip(request: web.Request) -> web.Response:
         await request.app["ha"].dismiss(task["id"])
     changed(request)
     return web.json_response(task)
+
+
+async def api_add_checklist(request: web.Request) -> web.Response:
+    """Add the checklist template to an existing project; steps it already has are left out."""
+    store: Store = request.app["store"]
+    project = await asyncio.to_thread(store.get, "projects", record_id(request))
+    if not project:
+        raise web.HTTPNotFound()
+    added = await asyncio.to_thread(store.add_checklist, project["id"], store.checklist_template())
+    return web.json_response({"added": added})
+
+
+async def api_checklist_template(request: web.Request) -> web.Response:
+    body = await body_json(request)
+    steps = body.get("steps")
+    if not isinstance(steps, list) or not all(isinstance(s, str) for s in steps):
+        raise Invalid("steps must be a list of texts")
+    steps = [s.strip()[:500] for s in steps if s.strip()][:200]
+    store: Store = request.app["store"]
+    await asyncio.to_thread(store.set_meta, "checklist_template", json.dumps(steps))
+    return web.json_response({"steps": steps})
 
 
 async def api_import_areas(request: web.Request) -> web.Response:
@@ -431,6 +476,8 @@ def main() -> None:
     r.add_post("/api/tasks/{id}/done", api_done)
     r.add_post("/api/tasks/{id}/skip", api_skip)
     r.add_post("/api/areas/import", api_import_areas)
+    r.add_post("/api/projects/{id}/checklist", api_add_checklist)
+    r.add_put("/api/checklist_template", api_checklist_template)
     r.add_post("/api/{kind}", api_create)
     r.add_put("/api/{kind}/{id}", api_update)
     r.add_delete("/api/{kind}/{id}", api_delete)

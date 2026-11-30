@@ -365,3 +365,42 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
   z-index: 50;
   max-width: calc(100vw - 32px);
 }
+
+/* project checklist */
+.span-all { grid-column: 1 / -1; }
+.progress {
+  display: flex;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.progress .done { background: var(--ok); }
+.progress .nn { background: var(--muted); opacity: 0.45; }
+.step-box {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  display: grid;
+  place-items: center;
+  padding: 0;
+  cursor: pointer;
+  color: var(--accent-text);
+}
+.step-box:hover { border-color: var(--ok); }
+.step.done .step-box { background: var(--ok); border-color: var(--ok); color: var(--surface); }
+.step.not_needed .step-box { background: var(--surface-2); color: var(--muted); }
+.step.done .title, .step.not_needed .title { color: var(--muted); }
+.step.not_needed .title { text-decoration: line-through; }
+.step .end { flex-wrap: wrap; justify-content: flex-end; }
+.step .badges a { text-decoration: none; display: inline-flex; align-items: center; gap: 4px; }
+.btn.ghost { border-color: transparent; background: none; color: var(--muted); }
+.btn.ghost:hover { color: var(--text); border-color: var(--border); }
+@media (max-width: 520px) {
+  .step { flex-wrap: wrap; }
+  .step .main { flex-basis: calc(100% - 40px); }
+  .step .end { flex-basis: 100%; padding-left: 34px; justify-content: flex-start; }
+}

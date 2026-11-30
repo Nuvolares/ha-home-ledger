@@ -5,15 +5,17 @@
   // --- constants -----------------------------------------------------------------
 
   const TABS = ["overview", "items", "tasks", "documents", "projects", "contacts"];
-  const KINDS = ["areas", "items", "tasks", "log", "contacts", "projects", "documents"];
-  const TITLES = { areas: "room", items: "item", tasks: "task", log: "work done", contacts: "contact", projects: "project", documents: "document" };
+  const KINDS = ["areas", "items", "tasks", "log", "contacts", "projects", "checklist", "documents"];
+  const TITLES = { areas: "room", items: "item", tasks: "task", log: "work done", contacts: "contact", projects: "project", checklist: "checklist step", documents: "document" };
   const CATEGORIES = ["Appliance", "Heating & cooling", "Plumbing", "Electrical", "Roof & exterior", "Structure & interior",
     "Garden & outdoor", "Safety", "Electronics", "Furniture", "Vehicle", "Other"];
   const TRADES = ["Plumber", "Heating", "Electrician", "Roofer", "Handyman", "Gardener", "Chimney sweep", "Painter",
     "Carpenter", "Locksmith", "Appliance repair", "Cleaning", "Pest control", "Other"];
   const KIND_LABEL = { photo: "Photo", manual: "Manual", warranty: "Warranty", receipt: "Receipt", invoice: "Invoice",
-    inspection: "Inspection report", plan: "Plan or drawing", insurance: "Insurance", other: "Other" };
+    inspection: "Inspection report", plan: "Plan or drawing", insurance: "Insurance", permit: "Permit",
+    quote: "Quote", contract: "Contract", other: "Other" };
   const STATUS_LABEL = { planned: "Planned", in_progress: "In progress", done: "Done" };
+  const STEP_LABEL = { open: "To do", done: "Done", not_needed: "Not required" };
   const UNITS = { days: "days", weeks: "weeks", months: "months", years: "years" };
   const UNIT1 = { days: "day", weeks: "week", months: "month", years: "year" };
 
@@ -210,18 +212,52 @@
   }
 
   function docRow(d) {
-    const meta = join([KIND_LABEL[d.kind], nameOf("items", d.item_id), nameOf("projects", d.project_id), fmtD(d.doc_date), size(d.size)]);
+    const meta = join([KIND_LABEL[d.kind], nameOf("items", d.item_id), nameOf("projects", d.project_id), nameOf("checklist", d.checklist_id),
+      fmtD(d.doc_date), size(d.size)]);
     return `<li class="row">${docIcon(d)}<div class="main" data-act="edit" data-kind="documents" data-id="${d.id}">
       <div class="title">${esc(d.title)}</div><div class="meta">${esc(meta)}</div></div>
       <div class="end"><a class="btn small" href="${fileUrl(d)}" target="_blank" rel="noopener">Open</a></div></li>`;
   }
 
+  function progress(projectId) {
+    const steps = D.checklist.filter((s) => s.project_id === projectId);
+    const done = steps.filter((s) => s.status === "done").length;
+    const nn = steps.filter((s) => s.status === "not_needed").length;
+    return { total: steps.length, done, nn, settled: done + nn, open: steps.length - done - nn };
+  }
+
   function projectRow(p) {
     const dates = p.started_on ? fmtD(p.started_on) + (p.finished_on ? ` – ${fmtD(p.finished_on)}` : "") : "";
     const cls = { planned: "", in_progress: "warn", done: "ok" }[p.status] || "";
+    const pr = progress(p.id);
     return `<li class="row"><span class="dot ${cls}"></span><div class="main" data-go="projects/${p.id}"><div class="title">${esc(p.title)}</div>
       <div class="meta">${esc(join([STATUS_LABEL[p.status], nameOf("areas", p.area_id), nameOf("items", p.item_id), nameOf("contacts", p.contact_id), dates]))}</div></div>
-      <div class="end">${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+      <div class="end">${pr.total ? `<span class="badge ${pr.open ? "" : "ok"}" title="Checklist: ${pr.done} done, ${pr.nn} not required, ${pr.open} to go">${pr.settled}/${pr.total}</span>` : ""}${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+  }
+
+  // The kind of document a step usually produces, picked when attaching a file to it.
+  function stepDocKind(title) {
+    const rules = [[/permit|approv|genehmig/i, "permit"], [/quote|angebot/i, "quote"], [/contract|vertrag/i, "contract"],
+      [/invoice|paid|rechnung/i, "invoice"], [/inspect|abnahme/i, "inspection"], [/warrant|manual|garantie/i, "warranty"],
+      [/insurance|versicherung/i, "insurance"], [/plan|drawing|scope/i, "plan"]];
+    const hit = rules.find(([re]) => re.test(title));
+    return hit ? hit[1] : "";
+  }
+
+  const CHECK_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const DASH_SVG = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 12h12" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>';
+  const CLIP_SVG = '<svg viewBox="0 0 24 24" width="12" height="12" aria-hidden="true"><path d="M21 11.5l-8.5 8.5a5 5 0 0 1-7-7L14 4.5a3.3 3.3 0 0 1 4.7 4.7L10.2 17.7a1.7 1.7 0 0 1-2.4-2.4L15.5 7.6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+  function stepRow(s) {
+    const docs = D.documents.filter((d) => d.checklist_id === s.id);
+    const done = s.status === "done", nn = s.status === "not_needed";
+    const box = `<button type="button" class="step-box" data-act="step" data-id="${s.id}" data-v="${done ? "open" : "done"}"
+      aria-label="${esc(s.title)}: ${done ? "done, select to mark as to do" : nn ? "not required, select to mark as done" : "select to mark as done"}">${done ? CHECK_SVG : nn ? DASH_SVG : ""}</button>`;
+    const meta = join([done && s.done_on && `done ${fmtD(s.done_on)}`, nn && "not required", s.notes]);
+    return `<li class="row step ${s.status}">${box}
+      <div class="main" data-act="edit" data-kind="checklist" data-id="${s.id}"><div class="title">${esc(s.title)}</div>${meta ? `<div class="meta">${esc(meta)}</div>` : ""}
+      ${docs.length ? `<div class="badges">${docs.map((d) => `<a class="badge accent" href="${fileUrl(d)}" target="_blank" rel="noopener" title="Open ${esc(d.original_name || d.title)}">${CLIP_SVG} ${esc(d.title)}</a>`).join("")}</div>` : ""}</div>
+      <div class="end">${btn(nn ? "Required" : "Not required", "step", { id: s.id, v: nn ? "open" : "not_needed" }, "small ghost")}${btn("Attach", "new", { kind: "documents", project: s.project_id, step: s.id, dockind: stepDocKind(s.title) }, "small")}</div></li>`;
   }
 
   function contactCard(c) {
@@ -248,8 +284,8 @@
   }
 
   const list = (rows) => `<ul class="rows">${rows.join("")}</ul>`;
-  const card = (title, body, actions = "", n = null) =>
-    `<section class="card"><h3>${esc(title)}${n !== null ? ` <span class="n">${n}</span>` : ""}${actions ? `<span style="margin-left:auto;display:flex;gap:6px">${actions}</span>` : ""}</h3>${body}</section>`;
+  const card = (title, body, actions = "", n = null, cls = "") =>
+    `<section class="card ${cls}"><h3>${esc(title)}${n !== null ? ` <span class="n">${n}</span>` : ""}${actions ? `<span style="margin-left:auto;display:flex;gap:6px">${actions}</span>` : ""}</h3>${body}</section>`;
   function facts(pairs) {
     const shown = pairs.filter(([, v]) => v !== null && v !== undefined && v !== "");
     return shown.length ? `<dl class="facts">${shown.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("")}</dl>` : "";
@@ -411,13 +447,22 @@
       const p = ix.projects.get(id);
       if (!p) return null;
       const docs = D.documents.filter((d) => d.project_id === id);
+      const steps = D.checklist.filter((s) => s.project_id === id);
+      const pr = progress(id);
       const head = detailHead("projects", p.title, esc(STATUS_LABEL[p.status]),
         btn("Edit", "edit", { kind: "projects", id }) + btn("Delete", "del", { kind: "projects", id }, "danger"));
+      const checklist = steps.length
+        ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.total}" aria-valuenow="${pr.settled}">
+            <span class="done" style="width:${(100 * pr.done) / pr.total}%"></span><span class="nn" style="width:${(100 * pr.nn) / pr.total}%"></span></div>
+          <p class="muted small" style="margin:6px 0 4px">${esc(join([`${pr.done} done`, pr.nn && `${pr.nn} not required`, pr.open ? `${pr.open} to go` : "all settled"]))}</p>
+          ${list(steps.map(stepRow))}`
+        : `${empty("No checklist for this project yet.")}<div class="toolbar">${btn("Add the standard checklist", "addTemplate", { id }, "primary small")}</div>`;
       return `${head}<div class="cols">
+        ${card("Checklist", checklist, btn("Add step", "new", { kind: "checklist", project: id }, "small"), steps.length ? `${pr.settled}/${pr.total}` : null, "span-all")}
         ${card("Details", (facts([["Status", esc(STATUS_LABEL[p.status])], ["Room", esc(nameOf("areas", p.area_id))], ["Item", link("items", p.item_id)],
           ["Contractor", link("contacts", p.contact_id)], ["Started", esc(fmtD(p.started_on))], ["Finished", esc(fmtD(p.finished_on))], ["Cost", esc(money(p.cost))]]) || "")
           + (p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""))}
-        ${card("Documents", docs.length ? list(docs.map(docRow)) : empty("Quotes, invoices, plans and before-and-after photos."), btn("Upload", "new", { kind: "documents", project: id }, "small"), docs.length || null)}
+        ${card("Documents", docs.length ? list(docs.map(docRow)) : empty("Permits, quotes, contracts, invoices, plans and before-and-after photos."), btn("Upload", "new", { kind: "documents", project: id }, "small"), docs.length || null)}
         </div>`;
     },
 
@@ -537,12 +582,14 @@
       F("notes", "Notes", "textarea", { wide: 1 })],
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
       F("email", "Email", "email"), F("website", "Website", "url"), F("address", "Address", "textarea", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
-    projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Cost", "num"),
+    projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("with_checklist", "Start with the standard checklist (permits, quotes, inspections and more)", "bool", { newOnly: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Cost", "num"),
       F("area_id", "Room", "ref:areas"), F("item_id", "Item", "ref:items"), F("started_on", "Started", "date"), F("finished_on", "Finished", "date"),
       F("contact_id", "Contractor", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
+    checklist: [F("title", "Step", "text", { req: 1, wide: 1 }), F("status", "Status", "select", { opts: STEP_LABEL }), F("done_on", "Done on", "date"),
+      F("notes", "Notes", "textarea", { wide: 1 }), F("project_id", "", "hidden")],
     documents: [F("file", "File", "file", { req: 1, wide: 1, newOnly: 1 }), F("title", "Title", "text", { wide: 1, ph: "The file name if left empty" }),
       F("kind", "Kind", "select", { opts: KIND_LABEL, auto: 1 }), F("doc_date", "Date", "date"), F("item_id", "Item", "ref:items"),
-      F("project_id", "Project", "ref:projects"), F("notes", "Notes", "textarea", { wide: 1 })],
+      F("project_id", "Project", "ref:projects"), F("checklist_id", "Checklist step", "step", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
   };
 
   function fieldHtml(f, rec, isNew) {
@@ -551,6 +598,14 @@
     const v = rec[f.k];
     const val = v ?? "";
     let input;
+    if (f.t === "hidden") return `<input type="hidden" name="${f.k}" value="${esc(val)}">`;
+    if (f.t === "step") {
+      // Only the steps of the document's own project.
+      const steps = D.checklist.filter((s) => rec.project_id && s.project_id === rec.project_id);
+      if (!steps.length) return `<input type="hidden" name="${f.k}" value="">`;
+      return `<div class="field wide"><label for="${id}">${esc(f.l)}</label><select id="${id}" name="${f.k}"><option value="">None</option>${steps.map((s) =>
+        `<option value="${s.id}"${s.id === v ? " selected" : ""}>${esc(s.title)}</option>`).join("")}</select></div>`;
+    }
     if (f.t === "bool") {
       return `<div class="field wide"><label class="check"><input type="checkbox" name="${f.k}"${v ? " checked" : ""}> ${esc(f.l)}</label></div>`;
     } else if (f.t === "textarea") {
@@ -594,7 +649,7 @@
       const s = el.value.trim();
       if (f.req && !s) throw new Error(`${f.l} is required.`);
       if (f.t === "num" && s && !Number.isFinite(Number(s))) throw new Error(`${f.l} must be a number.`);
-      out[f.k] = s === "" ? null : f.t === "num" || f.t.startsWith("ref:") ? Number(s) : s;
+      out[f.k] = s === "" ? null : f.t === "num" || f.t === "hidden" || f.t === "step" || f.t.startsWith("ref:") ? Number(s) : s;
     }
     return out;
   }
@@ -609,8 +664,12 @@
     };
     if (d.kind === "tasks") Object.assign(rec, { every: 1, unit: "years", next_due: D.today });
     if (d.kind === "log") rec.done_on = D.today;
-    if (d.kind === "projects") rec.status = "planned";
-    if (d.kind === "documents") { rec.kind = ""; rec.doc_date = D.today; }
+    if (d.kind === "projects") Object.assign(rec, { status: "planned", with_checklist: D.checklist_template.length > 0 });
+    if (d.kind === "checklist") rec.status = "open";
+    if (d.kind === "documents") {
+      const step = d.step ? ix.checklist.get(Number(d.step)) : null;
+      Object.assign(rec, { kind: d.dockind || "", doc_date: D.today, checklist_id: step ? step.id : null });
+    }
     return rec;
   }
 
@@ -620,6 +679,8 @@
     if (kind === "documents") return `Delete ${name}? The stored file is removed for good.`;
     if (kind === "tasks") return `Delete the task "${name}"? Work already logged for it stays in the history.`;
     if (kind === "areas") return `Delete the room ${name}? Items in it stay, without a room.`;
+    if (kind === "projects") return `Delete the project ${name} and its checklist? Its documents stay, without the link.`;
+    if (kind === "checklist") return `Delete the step "${name}"? Files attached to it stay with the project.`;
     return `Delete ${name}?`;
   }
 
@@ -751,9 +812,14 @@
     const rows = [...D.areas].sort(byName).map((a) => `<li class="row"><div class="main" data-act="edit" data-kind="areas" data-id="${a.id}">
       <div class="title">${esc(a.name)}</div><div class="meta">${esc(plural(counts.get(a.id) || 0, "item"))}</div></div></li>`);
     openDialog({
-      title: "Rooms and export",
+      title: "Settings",
       body: `<h3 class="section-title">Rooms</h3>${rows.length ? list(rows) : empty("No rooms yet.")}
         <div class="toolbar" style="margin-top:10px">${btn("Add room", "new", { kind: "areas" }, "small")}${D.demo || D.ha ? btn("Take over Home Assistant's areas", "importAreas", {}, "small") : ""}</div>
+        <h3 class="section-title">Project checklist</h3>
+        <p class="muted" style="margin-top:0">Every new project starts with these steps, one per line. Changes apply to projects
+        created from now on. On a project without a checklist, select <b>Add the standard checklist</b>.</p>
+        <div class="field"><textarea id="checklist-template" rows="10" aria-label="Project checklist, one step per line">${esc(D.checklist_template.join("\n"))}</textarea></div>
+        <div class="toolbar" style="margin-top:8px">${btn("Save checklist", "saveTemplate", {}, "small")}</div>
         <h3 class="section-title">Export</h3>
         <p class="muted" style="margin-top:0">Download everything as one zip file: all entries as JSON, and every uploaded document.
         Home Ledger's data is also part of every Home Assistant backup that includes this app.</p>
@@ -783,6 +849,27 @@
         toast(r.added.length ? `Added ${r.added.join(", ")}` : "All of Home Assistant's areas are already here.");
       } catch (err) { toast(err.message); }
     },
+    step: async (d) => {
+      try {
+        await api("PUT", `api/checklist/${d.id}`, { status: d.v });
+        await reload();
+      } catch (err) { toast(err.message); }
+    },
+    addTemplate: async (d) => {
+      try {
+        const r = await api("POST", `api/projects/${d.id}/checklist`);
+        await reload();
+        toast(r.added ? `${plural(r.added, "step")} added` : "The checklist template is empty. Fill it in under Settings.");
+      } catch (err) { toast(err.message); }
+    },
+    saveTemplate: async () => {
+      try {
+        const steps = $("#checklist-template").value.split("\n").map((s) => s.trim()).filter(Boolean);
+        await api("PUT", "api/checklist_template", { steps });
+        await reload();
+        toast(`Checklist saved: ${plural(steps.length, "step")}`);
+      } catch (err) { toast(err.message); }
+    },
     chip: (d) => {
       S[d.key] = d.v;
       if (d.key === "area") local.set("area", d.v);
@@ -793,6 +880,8 @@
 
   document.addEventListener("click", (e) => {
     const a = e.target.closest("[data-act]");
+    const anchor = e.target.closest("a[href]");
+    if (anchor && (!a || a.contains(anchor))) return; // a link inside a row (an attached file) just opens
     if (a) {
       e.preventDefault();
       const fn = ACT[a.dataset.act];

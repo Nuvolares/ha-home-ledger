@@ -93,6 +93,34 @@ jobs:
           test "$(curl -s -o /dev/null -w '%{http_code}' $B/api/files/$DOC)" = 404
           test "$(ls /tmp/hl/files | wc -l)" = 1
           curl -sf -X POST $B/api/areas/import | python -c "import json,sys; r=json.load(sys.stdin); assert 'Attic' in r['added'] and 'Kitchen' not in r['added'], r"
+
+          # project checklists
+          steps() { curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); print(len([s for s in d['checklist'] if s['project_id']==$1]))"; }
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['checklist_template']) == 15 and len(d['checklist']) == 45, (len(d['checklist_template']), len(d['checklist']))"
+          P=$(curl -sf -X POST -H "$J" -d '{"title":"New deck"}' $B/api/projects | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          test "$(steps $P)" = 15
+          Q=$(curl -sf -X POST -H "$J" -d '{"title":"Small fix","with_checklist":false}' $B/api/projects | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          test "$(steps $Q)" = 0
+          curl -sf -X POST $B/api/projects/$Q/checklist | python -c "import json,sys; assert json.load(sys.stdin)['added'] == 15"
+          curl -sf -X POST $B/api/projects/$Q/checklist | python -c "import json,sys; assert json.load(sys.stdin)['added'] == 0"
+          S=$(curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); print([s for s in d['checklist'] if s['project_id']==$P and 'permit' in s['title'].lower()][0]['id'])")
+          TODAY=$(curl -sf $B/api/all | python -c "import json,sys; print(json.load(sys.stdin)['today'])")
+          curl -sf -X PUT -H "$J" -d '{"status":"done"}' $B/api/checklist/$S | python -c "import json,sys; r=json.load(sys.stdin); assert r['status'] == 'done' and r['done_on'] == '$TODAY', r"
+          curl -sf -X PUT -H "$J" -d '{"status":"not_needed"}' $B/api/checklist/$S | python -c "import json,sys; r=json.load(sys.stdin); assert r['status'] == 'not_needed' and r['done_on'], r"
+          curl -sf -X PUT -H "$J" -d '{"status":"open"}' $B/api/checklist/$S | python -c "import json,sys; r=json.load(sys.stdin); assert r['status'] == 'open' and r['done_on'] is None, r"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "$J" -d '{"status":"maybe"}' $B/api/checklist/$S)" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d '{"title":"No project"}' $B/api/checklist)" = 400
+          curl -sf -X POST -H "$J" -d "{\"project_id\":$P,\"title\":\"Extra step\"}" $B/api/checklist | python -c "import json,sys; r=json.load(sys.stdin); assert r['sort'] > 150 and r['status'] == 'open', r"
+          printf '%%PDF-1.4 permit' > /tmp/permit.pdf
+          PDOC=$(curl -sf -F "project_id=$P" -F "checklist_id=$S" -F "kind=permit" -F "file=@/tmp/permit.pdf;type=application/pdf" $B/api/documents | python -c "import json,sys; r=json.load(sys.stdin); assert r['kind'] == 'permit' and r['checklist_id'] == $S, r; print(r['id'])")
+          curl -sfI $B/api/files/$PDOC | grep -qi 'content-type: application/pdf'
+          test "$(curl -s -o /dev/null -w '%{http_code}' -F "checklist_id=99999" -F "file=@/tmp/permit.pdf" $B/api/documents)" = 400
+          curl -sf -X PUT -H "$J" -d '{"steps":["Permit", "  ", "Inspection"]}' $B/api/checklist_template | python -c "import json,sys; assert json.load(sys.stdin)['steps'] == ['Permit', 'Inspection']"
+          R=$(curl -sf -X POST -H "$J" -d '{"title":"Shed"}' $B/api/projects | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          test "$(steps $R)" = 2
+          curl -sf -X DELETE $B/api/projects/$P > /dev/null
+          test "$(steps $P)" = 0
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); doc=[x for x in d['documents'] if x['id']==$PDOC][0]; assert doc['project_id'] is None and doc['checklist_id'] is None, doc"
           echo "all good"
 
   build:

@@ -1,7 +1,7 @@
 """Made-up house for previews and the build check (HL_DEMO=1)."""
 from datetime import date, timedelta
 
-from store import Store
+from store import DEFAULT_CHECKLIST, Store
 
 HA_AREAS = ["Kitchen", "Living room", "Basement", "Garage", "Garden", "Attic"]
 
@@ -84,6 +84,17 @@ def seed(store: Store) -> None:
         {"title": "Wallbox in the garage", "status": "in_progress", "area_id": area["Garage"],
          "contact_id": contact["Electrician"], "started_on": d(-10), "cost": 1450},
     ]:
-        store.create("projects", {**dict.fromkeys(["area_id", "item_id", "contact_id", "started_on",
-                                                   "finished_on", "cost", "notes"]), **p})
+        pid = store.create("projects", {**dict.fromkeys(["area_id", "item_id", "contact_id", "started_on",
+                                                         "finished_on", "cost", "notes"]), **p})["id"]
+        store.add_checklist(pid, DEFAULT_CHECKLIST)
+        steps = [s for s in store.all("checklist") if s["project_id"] == pid]
+        # How far along each project is: steps ticked off, and steps it didn't need.
+        done, not_needed = {
+            "done": (len(steps), {"Apply for the permit", "Permit approved", "Inspections passed"}),
+            "in_progress": (7, {"Tell the neighbors, HOA or landlord"}),
+        }.get(p["status"], (2, set()))
+        for i, s in enumerate(steps):
+            status = "not_needed" if s["title"] in not_needed else "done" if i < done else "open"
+            if status != "open":
+                store.update("checklist", s["id"], {"status": status, "done_on": d(-30 + i)})
     store.set_meta("demo_seeded", "1")

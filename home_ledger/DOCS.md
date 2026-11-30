@@ -13,8 +13,8 @@ panel. It keeps track of:
   a task on by one interval without logging it.
 - **Documents**: manuals, warranties, receipts, invoices, inspection reports,
   plans, insurance papers and photos. Link them to an item or a project.
-- **Projects**: renovations and repairs, with status, dates, contractor and
-  cost.
+- **Projects**: renovations and repairs, with status, dates, contractor,
+  cost, documents and a checklist (see below).
 - **Contacts**: the plumber, electrician, chimney sweep and everyone else who
   works on your home, with everything they've done and what you paid them.
 
@@ -35,6 +35,30 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
+
+## Project checklists
+
+Every new project starts with the standard checklist: the steps most
+renovations and repairs go through, from checking whether a permit is needed,
+getting quotes and checking the contractor's license and insurance, through
+the permit application and approval, to inspections, the final walkthrough,
+paying the final invoice and filing warranties and the final permit. To
+start a project without it, clear **Start with the standard checklist** when
+adding the project.
+
+- Select the box in front of a step to tick it off. The date is noted.
+- **Not required** settles a step that doesn't apply, such as the permit
+  for a small repair. It counts towards the progress, crossed out.
+- **Attach** uploads a file for that step, for example the approved permit,
+  a quote or the inspection report. It is listed with the project's
+  documents too. **Upload** on the project adds files that don't belong to
+  a step.
+- Select a step to rename it, add notes, change its date or delete it.
+  **Add step** adds your own.
+- To change the standard checklist, select the gear, then edit **Project
+  checklist** (one step per line). It applies to projects added afterwards.
+  Projects without a checklist, such as those from before version 0.2.0,
+  get it with **Add the standard checklist**.
 
 ## Home Assistant sensors
 
