@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- **Item photos**: add a photo when adding or editing an item, or with **Add
+  photo** on the item page. It shows in the item's square in the inventory
+  and at the top of the item page. Any picture uploaded for the item can be
+  made its photo with **Use as item photo**.
+
 ## 0.2.2
 
 - Checklist steps marked **Not required** no longer count: the progress shows

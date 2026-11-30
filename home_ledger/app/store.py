@@ -39,6 +39,7 @@ FIELDS: dict[str, dict] = {
         "name": "text!", "category": "text", "area_id": "ref:areas", "make": "text", "model": "text",
         "serial": "text", "purchased_on": "date", "installed_on": "date", "warranty_until": "date",
         "price": "num", "vendor": "text", "contact_id": "ref:contacts", "notes": "text",
+        "photo_id": "ref:documents",  # the photo shown for the item
     },
     "tasks": {
         "title": "text!", "item_id": "ref:items", "area_id": "ref:areas", "every": "int",
@@ -197,7 +198,8 @@ class Store:
             if value is None or not name.endswith("_id"):
                 continue
             table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
-                     "project_id": "projects", "task_id": "tasks", "checklist_id": "checklist"}[name]
+                     "project_id": "projects", "task_id": "tasks", "checklist_id": "checklist",
+                     "photo_id": "documents"}[name]
             if not self.db.execute(f"SELECT 1 FROM {table} WHERE id=?", (value,)).fetchone():
                 raise Invalid(f"{name}: no such entry (it may have been deleted)")
 
@@ -240,7 +242,8 @@ class Store:
                 if row:
                     files = [f for f in (row["file"], row["thumb"]) if f]
             column = {"areas": "area_id", "items": "item_id", "contacts": "contact_id",
-                      "projects": "project_id", "tasks": "task_id", "checklist": "checklist_id"}.get(kind)
+                      "projects": "project_id", "tasks": "task_id", "checklist": "checklist_id",
+                      "documents": "photo_id"}.get(kind)
             if column:
                 for table, fields in FIELDS.items():
                     if column in fields:

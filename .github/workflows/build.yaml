@@ -84,6 +84,14 @@ jobs:
           grep -qi 'content-disposition: attachment' /tmp/evil.h
           grep -qi 'content-security-policy: sandbox' /tmp/evil.h
 
+          # item photo: pick one, refuse a missing one, deleting the picture clears it
+          curl -sf -X PUT -H 'Content-Type: application/json' -d "{\"photo_id\": $DOC}" $B/api/items/$ITEM | python -c "import json,sys; r=json.load(sys.stdin); assert r['photo_id'] == $DOC and r['name'], r"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json' -d '{"photo_id": 99999}' $B/api/items/$ITEM)" = 400
+          PIC=$(curl -sf -F "item_id=$ITEM" -F "file=@/tmp/plate.png;type=image/png" $B/api/documents | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          curl -sf -X PUT -H 'Content-Type: application/json' -d "{\"photo_id\": $PIC}" $B/api/items/$ITEM > /dev/null
+          curl -sf -X DELETE $B/api/documents/$PIC > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); i=[x for x in d['items'] if x['id']==$ITEM][0]; assert i['photo_id'] is None, i"
+
           # export, then delete: the item takes its tasks along; the history and photo stay
           curl -sf -o /tmp/export.zip $B/api/export.zip
           python -c "import zipfile,json; z=zipfile.ZipFile('/tmp/export.zip'); n=z.namelist(); assert 'home-ledger.json' in n and any(x.endswith('plate.png') for x in n), n; d=json.loads(z.read('home-ledger.json')); assert len(d['items']) == 8"

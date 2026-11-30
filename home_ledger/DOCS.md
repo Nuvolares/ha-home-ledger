@@ -36,6 +36,17 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
 
+## Item photos
+
+Give an item a photo when you add or edit it, or select **Add photo** on its
+page. The photo shows in the item's square in the inventory and at the top of
+its page, and is kept with its documents. To show another picture you
+uploaded for the item, open that picture under **Photos and documents** and
+select **Use as item photo**.
+
+JPEG, PNG, WebP and GIF work. iPhones send a JPEG when you pick a photo here;
+HEIC files copied from elsewhere are stored but can't be shown as a preview.
+
 ## Project checklists
 
 Every new project starts with the standard checklist: the steps most

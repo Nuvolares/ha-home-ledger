@@ -268,8 +268,16 @@
       <div class="muted small">${esc(join([c.phone, c.email]))}</div></div>`;
   }
 
+  // The picture shown for an item: the one picked as its photo, else its first photo, else any picture of it.
+  function itemPhoto(i) {
+    const chosen = i.photo_id && ix.documents.get(i.photo_id);
+    if (chosen && chosen.has_thumb) return chosen;
+    const pics = D.documents.filter((d) => d.item_id === i.id && d.has_thumb);
+    return pics.find((d) => d.kind === "photo") || pics[0] || null;
+  }
+
   function itemThumb(i) {
-    const photo = D.documents.find((d) => d.item_id === i.id && d.has_thumb);
+    const photo = itemPhoto(i);
     if (photo) return `<div class="thumb" style="background-image:url('${fileUrl(photo, true)}')"></div>`;
     return `<div class="thumb"><span style="font-size:22px;font-weight:600">${esc((i.name || "?").trim().charAt(0).toUpperCase())}</span></div>`;
   }
@@ -421,6 +429,7 @@
       const docs = D.documents.filter((d) => d.item_id === id);
       const photos = docs.filter(isImg);
       const files = docs.filter((d) => !isImg(d));
+      const photo = itemPhoto(i);
       const projects = D.projects.filter((p) => p.item_id === id);
       const spent = sum(log.map((l) => l.cost)) + sum(projects.map((p) => p.cost));
       const head = detailHead("items", i.name, esc(join([i.category, nameOf("areas", i.area_id)])),
@@ -434,7 +443,9 @@
         ["Spent on it", spent ? esc(money(spent)) : ""],
       ]);
       return `${head}<div class="cols">
-        ${card("Details", (details || empty("No details yet.")) + (i.notes ? `<p class="notes">${esc(i.notes)}</p>` : ""))}
+        ${card("Details", (photo ? `<a class="item-photo" href="${fileUrl(photo)}" target="_blank" rel="noopener" title="Open the full picture"><img src="${fileUrl(photo, true)}" alt="${esc(i.name)}"></a>` : "")
+          + (details || empty("No details yet.")) + (i.notes ? `<p class="notes">${esc(i.notes)}</p>` : ""),
+          btn(photo ? "Change photo" : "Add photo", "photo", { id }, "small"))}
         ${card("Maintenance", tasks.length ? list(tasks.map((t) => taskRow(t, false))) : empty("No maintenance for this item yet."),
           btn("Suggest", "suggest", { id }, "small") + btn("Add", "new", { kind: "tasks", item: id }, "small"), tasks.length || null)}
         ${card("Photos and documents", (photos.length ? `<div class="gallery">${photos.map((d) => `<a href="${fileUrl(d)}" target="_blank" rel="noopener" title="${esc(d.title)}" style="background-image:url('${fileUrl(d, d.has_thumb)}')"></a>`).join("")}</div>` : "")
@@ -574,7 +585,7 @@
   const F = (k, l, t = "text", x = {}) => ({ k, l, t, ...x });
   const FORMS = {
     areas: [F("name", "Name", "text", { req: 1, wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
-    items: [F("name", "Name", "text", { req: 1, wide: 1, ph: "e.g. Dishwasher, Gas boiler, Roof" }), F("category", "Category", "list", { list: CATEGORIES }),
+    items: [F("name", "Name", "text", { req: 1, wide: 1, ph: "e.g. Dishwasher, Gas boiler, Roof" }), F("photo", "Photo", "photo", { wide: 1 }), F("category", "Category", "list", { list: CATEGORIES }),
       F("area_id", "Room", "ref:areas"), F("make", "Make"), F("model", "Model"), F("serial", "Serial number"), F("price", "Price", "num"),
       F("purchased_on", "Purchased", "date"), F("installed_on", "Installed", "date"), F("warranty_until", "Warranty until", "date"),
       F("vendor", "Bought from"), F("contact_id", "Service contact", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
@@ -611,6 +622,13 @@
       return `<div class="field wide"><label for="${id}">${esc(f.l)}</label><select id="${id}" name="${f.k}"><option value="">None</option>${steps.map((s) =>
         `<option value="${s.id}"${s.id === v ? " selected" : ""}>${esc(s.title)}</option>`).join("")}</select></div>`;
     }
+    if (f.t === "photo") {
+      // image/* also makes iPhones hand over a JPEG instead of HEIC.
+      const cur = rec.id ? itemPhoto(rec) : null;
+      return `<div class="field wide"><label for="${id}">${cur ? "Replace the photo" : esc(f.l)}</label><div class="photo-pick">
+        ${cur ? `<span class="thumb" style="width:48px;height:48px;background-image:url('${fileUrl(cur, true)}')"></span>` : ""}
+        <input id="${id}" name="photo" type="file" accept="image/*"></div></div>`;
+    }
     if (f.t === "bool") {
       return `<div class="field wide"><label class="check"><input type="checkbox" name="${f.k}"${v ? " checked" : ""}> ${esc(f.l)}</label></div>`;
     } else if (f.t === "textarea") {
@@ -643,7 +661,7 @@
   function collect(form, fields, isNew) {
     const out = {};
     for (const f of fields) {
-      if ((f.newOnly && !isNew) || (f.editOnly && isNew) || f.t === "file") continue;
+      if ((f.newOnly && !isNew) || (f.editOnly && isNew) || f.t === "file" || f.t === "photo") continue;
       if (f.t === "repeat") {
         out.every = Math.max(0, parseInt(form.elements.every.value || "0", 10) || 0);
         out.unit = form.elements.unit.value;
@@ -714,13 +732,21 @@
           toast(`Skipped. Next due ${fmtD(ix.tasks.get(rec.id).next_due)}`);
         } });
       }
+      const owner = kind === "documents" && rec.has_thumb && rec.item_id && ix.items.get(rec.item_id);
+      if (owner && itemPhoto(owner) !== rec) {
+        buttons.push({ label: "Use as item photo", run: async () => {
+          await api("PUT", `api/items/${owner.id}`, { photo_id: rec.id });
+          await reload();
+          toast(`Now the photo of ${owner.name}`);
+        } });
+      }
       if (kind === "documents") buttons.push({ label: "Download", run: async () => { window.open(`api/files/${rec.id}?download=1`, "_blank", "noopener"); return true; } });
     }
     buttons.push("spacer", { label: "Cancel" }, {
       label: isNew ? (kind === "documents" ? "Upload" : "Add") : "Save", cls: "primary",
       run: async (form) => {
         const values = collect(form, fields, isNew);
-        let saved;
+        let saved, note = "";
         if (kind === "documents" && isNew) {
           const file = form.elements.file.files[0];
           if (!file) throw new Error("Pick a file to upload.");
@@ -730,10 +756,13 @@
           fd.append("file", file);
           saved = await api("POST", "api/documents", fd);
         } else {
+          const photo = kind === "items" && checkPhoto(form.elements.photo.files[0]);
           saved = isNew ? await api("POST", `api/${kind}`, values) : await api("PUT", `api/${kind}/${rec.id}`, values);
+          // The item is saved either way; a photo that fails to upload is only reported.
+          if (photo) [saved, note] = await setItemPhoto(saved, photo).catch((err) => [saved, `Saved, but not the photo: ${err.message}`]);
         }
         await reload();
-        toast(isNew ? "Added" : "Saved");
+        toast(note || (isNew ? "Added" : "Saved"));
         if (isNew && kind === "items") {
           const s = suggestionsFor(saved);
           if (s.length) { openSuggest(saved, s); return true; }
@@ -746,6 +775,40 @@
     });
     openDialog({ title: `${isNew ? (kind === "documents" ? "Upload" : "Add") : "Edit"} ${TITLES[kind]}`,
       body: `<div class="fields">${fields.map((f) => fieldHtml(f, r, isNew)).join("")}</div>`, buttons });
+  }
+
+  function checkPhoto(file) {
+    if (!file) return null;
+    if (!file.type.startsWith("image/")) throw new Error("Pick a picture (JPEG, PNG, WebP or GIF).");
+    if (file.size > D.max_upload_mb * 1048576) throw new Error(`The photo is larger than ${D.max_upload_mb} MB, the limit set in the app's options.`);
+    return file;
+  }
+
+  // Uploads a picture to the item's documents and makes it the item's photo.
+  async function setItemPhoto(item, file) {
+    const fd = new FormData();
+    fd.append("title", `${item.name} photo`);
+    fd.append("kind", "photo");
+    fd.append("item_id", item.id);
+    fd.append("doc_date", D.today);
+    fd.append("file", file);
+    const doc = await api("POST", "api/documents", fd);
+    if (!doc.has_thumb) return [item, "Saved, but this picture can't be shown as a preview. JPEG, PNG or WebP work best."];
+    return [await api("PUT", `api/items/${item.id}`, { photo_id: doc.id }), ""];
+  }
+
+  function openPhoto(item) {
+    if (!item) return;
+    openDialog({ title: `Photo of ${item.name}`,
+      body: `<div class="fields">${fieldHtml(F("photo", "Photo", "photo", { wide: 1 }), item, false)}</div>
+        <p class="hint">The photo is also kept with the item's documents. To show another picture you uploaded, open it there and select Use as item photo.</p>`,
+      buttons: ["spacer", { label: "Cancel" }, { label: "Save", cls: "primary", run: async (form) => {
+        const file = checkPhoto(form.elements.photo.files[0]);
+        if (!file) throw new Error("Pick a photo.");
+        const [, note] = await setItemPhoto(item, file);
+        await reload();
+        toast(note || "Photo saved");
+      } }] });
   }
 
   function openDone(t) {
@@ -881,6 +944,7 @@
       if (d.key === "area") local.set("area", d.v);
       render();
     },
+    photo: (d) => openPhoto(ix.items.get(Number(d.id))),
     toggleNN: () => { S.showNN = !S.showNN; render(); },
     clearSearch:() => { $("#search").value = ""; S.q = ""; render(); },
   };
