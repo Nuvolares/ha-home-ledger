@@ -230,8 +230,10 @@
 
   function logRow(l, showItem = true) {
     const meta = join([fmtD(l.done_on), showItem && itemNames(l), nameOf("contacts", l.contact_id), l.done_by && `logged by ${l.done_by}`]);
+    const docs = D.documents.filter((d) => d.log_id === l.id);
     return `<li class="row"><span class="dot ok"></span><div class="main" data-act="edit" data-kind="log" data-id="${l.id}">
-      <div class="title">${esc(l.title)}</div><div class="meta">${esc(meta)}</div>${l.notes ? `<div class="meta">${esc(l.notes)}</div>` : ""}</div>
+      <div class="title">${esc(l.title)}</div><div class="meta">${esc(meta)}</div>${l.notes ? `<div class="meta">${esc(l.notes)}</div>` : ""}
+      ${docs.length ? `<div class="badges">${docs.map((d) => `<a class="badge accent" href="${fileUrl(d)}" target="_blank" rel="noopener" title="Open ${esc(d.original_name || d.title)}">${CLIP_SVG} ${esc(d.title)}</a>`).join("")}</div>` : ""}</div>
       <div class="end">${l.cost !== null && l.cost !== undefined ? `<span class="badge">${esc(money(l.cost))}</span>` : ""}</div></li>`;
   }
 
@@ -242,7 +244,7 @@
   }
 
   function docRow(d) {
-    const meta = join([KIND_LABEL[d.kind], nameOf("items", d.item_id), nameOf("projects", d.project_id), nameOf("checklist", d.checklist_id),
+    const meta = join([KIND_LABEL[d.kind], itemNames(d), nameOf("projects", d.project_id), nameOf("checklist", d.checklist_id),
       fmtD(d.doc_date), size(d.size)]);
     return `<li class="row">${docIcon(d)}<div class="main" data-act="edit" data-kind="documents" data-id="${d.id}">
       <div class="title">${esc(d.title)}</div><div class="meta">${esc(meta)}</div></div>
@@ -302,7 +304,7 @@
   function itemPhoto(i) {
     const chosen = i.photo_id && ix.documents.get(i.photo_id);
     if (chosen && chosen.has_thumb) return chosen;
-    const pics = D.documents.filter((d) => d.item_id === i.id && d.has_thumb);
+    const pics = D.documents.filter((d) => itemsOf(d).includes(i.id) && d.has_thumb);
     return pics.find((d) => d.kind === "photo") || pics[0] || null;
   }
 
@@ -456,7 +458,7 @@
       const w = warranty(i);
       const tasks = D.tasks.filter((t) => itemsOf(t).includes(id)).sort((a, b) => b.active - a.active || a.next_due.localeCompare(b.next_due));
       const log = D.log.filter((l) => itemsOf(l).includes(id));
-      const docs = D.documents.filter((d) => d.item_id === id);
+      const docs = D.documents.filter((d) => itemsOf(d).includes(id));
       const photos = docs.filter(isImg);
       const files = docs.filter((d) => !isImg(d));
       const photo = itemPhoto(i);
@@ -653,7 +655,7 @@
       F("active", "Active (clear to pause this task)", "bool", { editOnly: 1 })],
     log: [F("title", "What was done", "text", { req: 1, wide: 1 }), F("done_on", "Date", "date", { req: 1 }), F("cost", "Cost", "num"),
       F("contact_id", "Done by (contact)", "ref:contacts"), F("item_ids", "Items", "refs:items", { wide: 1 }), F("done_by", "Logged by", "text", { editOnly: 1, wide: 1 }),
-      F("notes", "Notes", "textarea", { wide: 1 })],
+      F("notes", "Notes", "textarea", { wide: 1 }), F("invoice", "Invoice or receipt", "attach", { wide: 1 })],
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
       F("email", "Email", "email"), F("website", "Website", "url"), F("address", "Address", "textarea", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
     plans: [F("name", "Plan", "text", { req: 1, wide: 1, ph: "e.g. Lawn care, Boiler service contract" }),
@@ -666,8 +668,9 @@
     checklist: [F("title", "Step", "text", { req: 1, wide: 1 }), F("status", "Status", "select", { opts: STEP_LABEL }), F("done_on", "Done on", "date"),
       F("notes", "Notes", "textarea", { wide: 1 }), F("project_id", "", "hidden")],
     documents: [F("file", "File", "file", { req: 1, wide: 1, newOnly: 1 }), F("title", "Title", "text", { wide: 1, ph: "The file name if left empty" }),
-      F("kind", "Kind", "select", { opts: KIND_LABEL, auto: 1 }), F("doc_date", "Date", "date"), F("item_id", "Item", "ref:items"),
-      F("project_id", "Project", "ref:projects"), F("checklist_id", "Checklist step", "step", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
+      F("kind", "Kind", "select", { opts: KIND_LABEL, auto: 1 }), F("doc_date", "Date", "date"),
+      F("project_id", "Project", "ref:projects"), F("checklist_id", "Checklist step", "step", { wide: 1 }), F("item_ids", "Items", "refs:items", { wide: 1 }),
+      F("notes", "Notes", "textarea", { wide: 1 }), F("log_id", "", "hidden")],
   };
 
   function fieldHtml(f, rec, isNew) {
@@ -721,6 +724,8 @@
       input = `<div class="inline"><input id="${id}" name="every" type="number" min="0" step="1" inputmode="numeric" value="${esc(rec.every ?? 1)}">
         <select name="unit" aria-label="Unit">${Object.entries(UNITS).map(([k, l]) => `<option value="${k}"${k === unit ? " selected" : ""}>${l}</option>`).join("")}</select></div>
         <p class="hint">0 for a one-time task</p>`;
+    } else if (f.t === "attach") {
+      input = `<input id="${id}" name="${f.k}" type="file"><p class="hint">Optional: the invoice, receipt or a photo, filed with this work and its items.</p>`;
     } else if (f.t === "file") {
       input = `<input id="${id}" name="file" type="file">`;
     } else {
@@ -754,7 +759,7 @@
   function collect(form, fields, isNew) {
     const out = {};
     for (const f of fields) {
-      if ((f.newOnly && !isNew) || (f.editOnly && isNew) || f.t === "file" || f.t === "photo") continue;
+      if ((f.newOnly && !isNew) || (f.editOnly && isNew) || f.t === "file" || f.t === "photo" || f.t === "attach") continue;
       if (f.t === "repeat") {
         out.every = Math.max(0, parseInt(form.elements.every.value || "0", 10) || 0);
         out.unit = form.elements.unit.value;
@@ -790,7 +795,9 @@
     if (d.kind === "checklist") rec.status = "open";
     if (d.kind === "documents") {
       const step = d.step ? ix.checklist.get(Number(d.step)) : null;
-      Object.assign(rec, { kind: d.dockind || "", doc_date: D.today, checklist_id: step ? step.id : null });
+      const work = d.log ? ix.log.get(Number(d.log)) : null;
+      Object.assign(rec, { kind: d.dockind || "", doc_date: work ? work.done_on : D.today, checklist_id: step ? step.id : null,
+        log_id: work ? work.id : null, item_ids: work ? itemsOf(work) : rec.item_ids });
     }
     return rec;
   }
@@ -832,6 +839,7 @@
           toast(`Skipped. Next due ${fmtD(ix.tasks.get(rec.id).next_due)}`);
         } });
       }
+      if (kind === "log") buttons.push({ label: "Attach file", run: async () => { openForm("documents", null, newDefaults({ kind: "documents", log: rec.id, dockind: "invoice" })); return true; } });
       const owner = kind === "documents" && rec.has_thumb && rec.item_id && ix.items.get(rec.item_id);
       if (owner && itemPhoto(owner) !== rec) {
         buttons.push({ label: "Use as item photo", run: async () => {
@@ -857,9 +865,12 @@
           saved = await api("POST", "api/documents", fd);
         } else {
           const photo = kind === "items" && checkPhoto(form.elements.photo.files[0]);
+          if (kind === "log") checkFile(form.elements.invoice.files[0]);
           saved = isNew ? await api("POST", `api/${kind}`, values) : await api("PUT", `api/${kind}/${rec.id}`, values);
           // The item is saved either way; a photo that fails to upload is only reported.
           if (photo) [saved, note] = await setItemPhoto(saved, photo).catch((err) => [saved, `Saved, but not the photo: ${err.message}`]);
+          const file = kind === "log" && form.elements.invoice.files[0];
+          if (file) note = await attachToLog(saved, file);
         }
         await reload();
         toast(note || (isNew ? "Added" : "Saved"));
@@ -922,20 +933,45 @@
       } }] });
   }
 
+  function checkFile(file) {
+    if (file && file.size > D.max_upload_mb * 1048576) throw new Error(`The file is larger than ${D.max_upload_mb} MB, the limit set in the app's options.`);
+    return file || null;
+  }
+
+  // Stores an invoice or receipt with a work entry and the same items. Returns a note if it failed.
+  async function attachToLog(entry, file) {
+    const fd = new FormData();
+    fd.append("title", `Invoice: ${entry.title}`);
+    fd.append("kind", "invoice");
+    fd.append("log_id", entry.id);
+    fd.append("doc_date", entry.done_on);
+    fd.append("item_ids", itemsOf(entry).join(","));
+    fd.append("file", file);
+    try {
+      await api("POST", "api/documents", fd);
+      return "";
+    } catch (err) {
+      return `Saved, but not the file: ${err.message}`;
+    }
+  }
+
   function openDone(t) {
     if (!t) return;
     const fields = [F("done_on", "Done on", "date", { req: 1 }), F("cost", "Cost", "num"),
-      F("contact_id", "Done by (contact)", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })];
+      F("contact_id", "Done by (contact)", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 }),
+      F("invoice", "Invoice or receipt", "attach", { wide: 1 })];
     const rec = { done_on: D.today, contact_id: t.contact_id, cost: t.cost };
     const hint = t.every ? `Next due ${every(t)} after this date.` : "This is a one-time task, so it's finished afterwards.";
     openDialog({
       title: `Done: ${t.title}`,
       body: `<div class="fields">${fields.map((f) => fieldHtml(f, rec, true)).join("")}</div><p class="hint">${esc(hint)}</p>`,
       buttons: ["spacer", { label: "Cancel" }, { label: "Mark done", cls: "primary", run: async (form) => {
-        await api("POST", `api/tasks/${t.id}/done`, collect(form, fields, true));
+        const file = checkFile(form.elements.invoice.files[0]);
+        const entry = await api("POST", `api/tasks/${t.id}/done`, collect(form, fields, true));
+        const note = file ? await attachToLog(entry, file) : "";
         await reload();
         const now = ix.tasks.get(t.id);
-        toast(now && now.active ? `Done. Next due ${fmtD(now.next_due)}` : "Done");
+        toast(note || (now && now.active ? `Done. Next due ${fmtD(now.next_due)}` : "Done"));
       } }],
     });
   }

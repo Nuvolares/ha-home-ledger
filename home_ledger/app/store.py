@@ -75,8 +75,9 @@ FIELDS: dict[str, dict] = {
         "done_on": "date", "notes": "text",
     },
     "documents": {
-        "title": "text!", "kind": DOC_KINDS, "item_id": "ref:items", "project_id": "ref:projects",
-        "checklist_id": "ref:checklist", "doc_date": "date", "notes": "text",
+        "title": "text!", "kind": DOC_KINDS, "item_id": "ref:items", "item_ids": "refs:items",
+        "project_id": "ref:projects", "checklist_id": "ref:checklist", "log_id": "ref:log",  # log_id: the work it belongs to
+        "doc_date": "date", "notes": "text",
     },
 }
 # Set by the server only, never from a request body.
@@ -158,7 +159,9 @@ def clean(kind: str, body: dict, partial: bool = False) -> dict:
             if name in ("season_from", "season_to") and not 1 <= value <= 12:
                 raise Invalid(f"{name} must be a month from 1 to 12")
         elif ftype.startswith("refs:"):
-            if not isinstance(value, list):
+            if isinstance(value, str):  # from a file upload form: "3,7,9"
+                value = value.replace(",", " ").split()
+            elif not isinstance(value, list):
                 value = [value]
             try:
                 ids = list(dict.fromkeys(int(v) for v in value if v not in (None, "")))
@@ -267,7 +270,7 @@ class Store:
                 continue
             table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
                      "project_id": "projects", "task_id": "tasks", "checklist_id": "checklist",
-                     "photo_id": "documents", "plan_id": "plans"}[name]
+                     "photo_id": "documents", "plan_id": "plans", "log_id": "log"}[name]
             if not self.db.execute(f"SELECT 1 FROM {table} WHERE id=?", (value,)).fetchone():
                 raise Invalid(f"{name}: no such entry (it may have been deleted)")
 
@@ -299,8 +302,8 @@ class Store:
         with self.lock, self.db:
             if kind == "items":
                 # Tasks only for this item go with it; tasks shared with other items just drop it.
-                # The history and documents stay, unlinked.
-                for table in ("tasks", "log"):
+                # The history and documents stay, unlinked (or linked to the other items only).
+                for table in ("tasks", "log", "documents"):
                     for row in self.db.execute(f"SELECT id, item_id, item_ids FROM {table}").fetchall():
                         ids = json.loads(row["item_ids"]) if row["item_ids"] else [row["item_id"]] if row["item_id"] else []
                         if rid not in ids:
@@ -325,7 +328,7 @@ class Store:
                     files = [f for f in (row["file"], row["thumb"]) if f]
             column = {"areas": "area_id", "items": "item_id", "contacts": "contact_id",
                       "projects": "project_id", "tasks": "task_id", "checklist": "checklist_id",
-                      "documents": "photo_id", "plans": "plan_id"}.get(kind)
+                      "documents": "photo_id", "plans": "plan_id", "log": "log_id"}.get(kind)
             if column:
                 for table, fields in FIELDS.items():
                     if column in fields:

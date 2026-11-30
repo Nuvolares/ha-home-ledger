@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0
+
+- **Invoices with work done**: attach an invoice or receipt when you log
+  work or mark a task done, or later with **Attach file** on the entry. It is
+  filed for the same items and shows as a link on the entry.
+- Documents can belong to several items, like work done and tasks.
+
 ## 0.6.0
 
 - **Service plans** are their own records, tied to a company, with an

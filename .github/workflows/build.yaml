@@ -125,7 +125,16 @@ jobs:
           curl -sf -X POST -H "$J" -d '{"done_on":"2026-03-01","cost":"60"}' $B/api/tasks/$FILT/done | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U1,$U2,$U3], r"
           curl -sf -X POST -H "$J" -d "{\"title\":\"Old style\",\"item_id\":$U2,\"next_due\":\"2099-01-01\"}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U2], r"
           curl -sf -X PUT -H "$J" -d "{\"item_ids\":[$U3,$U2]}" $B/api/tasks/$FILT | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_id'] == $U3 and r['item_ids'] == [$U3,$U2], r"
+          # work done for several items, with its invoice filed for the same items
+          WORK=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Filters bought\",\"done_on\":\"2026-03-02\",\"cost\":90,\"item_ids\":[$U1,$U2,$U3]}" $B/api/log | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U1,$U2,$U3], r; print(r['id'])")
+          printf '%%PDF-1.4 invoice' > /tmp/invoice.pdf
+          INV=$(curl -sf -F "kind=invoice" -F "log_id=$WORK" -F "item_ids=$U1,$U2,$U3" -F "file=@/tmp/invoice.pdf" $B/api/documents | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U1,$U2,$U3] and r['item_id'] == $U1 and r['log_id'] == $WORK and r['kind'] == 'invoice', r; print(r['id'])")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -F "log_id=99999" -F "file=@/tmp/invoice.pdf" $B/api/documents)" = 400
           curl -sf -X DELETE $B/api/items/$U3 > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); x=[x for x in d['documents'] if x['id']==$INV][0]; assert x['item_ids'] == [$U1,$U2] and x['log_id'] == $WORK, x"
+          curl -sf -X DELETE $B/api/log/$WORK > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); x=[x for x in d['documents'] if x['id']==$INV][0]; assert x['log_id'] is None and x['item_ids'] == [$U1,$U2], x"
+          curl -sf -X DELETE $B/api/documents/$INV > /dev/null
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$FILT][0]; assert t['item_ids'] == [$U2] and t['item_id'] == $U2, t; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1,$U2], l; h=[x for x in d['tasks'] if x['title']=='Check hoses and connections for leaks'][0]; assert len(h['item_ids']) == 3, h"
           curl -sf -X DELETE $B/api/items/$U2 > /dev/null
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert not [x for x in d['tasks'] if x['id']==$FILT or x['title']=='Old style']; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1], l"

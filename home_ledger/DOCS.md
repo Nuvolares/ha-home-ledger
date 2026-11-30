@@ -45,6 +45,13 @@ category's box selects all of them. The task shows on each item's page, and
 one **Done** logs the work for all of them. On an item's page, the cost of
 a shared job is split evenly between its items in **Spent on it**.
 
+Work done works the same way: one entry, such as an invoice covering three
+units, can be for several items. Attach the invoice or receipt when you log
+the work or select **Done** on a task, or later with **Attach file** on the
+entry. The file is filed for the same items, shows as a link on the entry
+and appears under each item's photos and documents. Documents you upload
+directly can be linked to several items too.
+
 Deleting an item removes it from shared tasks; a task is deleted only when
 none of its items are left.
 
