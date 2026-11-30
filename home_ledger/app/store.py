@@ -7,7 +7,8 @@ import time
 from datetime import date, timedelta
 from pathlib import Path
 
-# Field types: text, date (YYYY-MM-DD), num, int, bool, ref:<table>, or a list of allowed values.
+# Field types: text, date (YYYY-MM-DD), num, int, bool, ref:<table>, refs:<table> (a list of ids, kept as
+# JSON), or a list of allowed values.
 # A trailing "!" means required.
 UNITS = ["days", "weeks", "months", "years"]
 STATUSES = ["planned", "in_progress", "done"]
@@ -42,14 +43,15 @@ FIELDS: dict[str, dict] = {
         "photo_id": "ref:documents",  # the photo shown for the item
     },
     "tasks": {
-        "title": "text!", "item_id": "ref:items", "area_id": "ref:areas", "every": "int",
+        # item_ids: every item the task is for (furnace filters in three units); item_id is the first of them.
+        "title": "text!", "item_id": "ref:items", "item_ids": "refs:items", "area_id": "ref:areas", "every": "int",
         "unit": UNITS, "next_due": "date!", "contact_id": "ref:contacts", "notes": "text", "active": "bool",
         # cost: what it usually costs. auto: done by itself on the due date, because a subscription or
         # service plan (named in plan) covers it.
         "cost": "num", "auto": "bool", "plan": "text",
     },
     "log": {
-        "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "done_on": "date!",
+        "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "item_ids": "refs:items", "done_on": "date!",
         "notes": "text", "cost": "num", "contact_id": "ref:contacts", "done_by": "text",
     },
     "contacts": {
@@ -137,11 +139,26 @@ def clean(kind: str, body: dict, partial: bool = False) -> dict:
                 raise Invalid(f"{name} must be a number")
             if ftype == "int" and value < 0:
                 raise Invalid(f"{name} can't be negative")
+        elif ftype.startswith("refs:"):
+            if not isinstance(value, list):
+                value = [value]
+            try:
+                ids = list(dict.fromkeys(int(v) for v in value if v not in (None, "")))
+            except (TypeError, ValueError):
+                raise Invalid(f"{name} must be a list of numbers")
+            value = json.dumps(ids) if ids else None
         elif ftype == "bool":
             value = 1 if value in (True, 1, "1", "true", "on") else 0
         else:
             value = str(value)[:20000]
         out[name] = value
+    if "item_ids" in FIELDS[kind]:
+        # One item (item_id, as older pages and suggestions send) or several (item_ids): both are kept.
+        if "item_ids" in body:
+            ids = json.loads(out["item_ids"]) if out.get("item_ids") else []
+            out["item_id"] = ids[0] if ids else None
+        elif "item_id" in out:
+            out["item_ids"] = json.dumps([out["item_id"]]) if out["item_id"] else None
     if kind == "tasks" and out.get("every") and not out.get("unit") and not partial:
         out["unit"] = "months"
     return out
@@ -186,19 +203,31 @@ class Store:
 
     # --- generic records ----------------------------------------------------------
 
+    @staticmethod
+    def _row(kind: str, row) -> dict:
+        r = dict(row)
+        if "item_ids" in FIELDS[kind]:  # a list; records from before 0.5.0 only have item_id
+            r["item_ids"] = json.loads(r["item_ids"]) if r.get("item_ids") else [r["item_id"]] if r.get("item_id") else []
+        return r
+
     def all(self, kind: str) -> list[dict]:
         order = {"log": "done_on DESC, id DESC", "tasks": "next_due, id",
                  "checklist": "project_id, sort, id"}.get(kind, "id")
         with self.lock:
-            return [dict(r) for r in self.db.execute(f"SELECT * FROM {kind} ORDER BY {order}")]
+            return [self._row(kind, r) for r in self.db.execute(f"SELECT * FROM {kind} ORDER BY {order}")]
 
     def get(self, kind: str, rid: int) -> dict | None:
         with self.lock:
             row = self.db.execute(f"SELECT * FROM {kind} WHERE id=?", (rid,)).fetchone()
-        return dict(row) if row else None
+        return self._row(kind, row) if row else None
 
     def _check_refs(self, values: dict) -> None:
         for name, value in values.items():
+            if value is not None and name == "item_ids":
+                for item in json.loads(value):
+                    if not self.db.execute("SELECT 1 FROM items WHERE id=?", (item,)).fetchone():
+                        raise Invalid("item_ids: no such item (it may have been deleted)")
+                continue
             if value is None or not name.endswith("_id"):
                 continue
             table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
@@ -234,8 +263,19 @@ class Store:
         files: list[str] = []
         with self.lock, self.db:
             if kind == "items":
-                # Its maintenance goes with it; the history and documents stay, just unlinked.
-                self.db.execute("DELETE FROM tasks WHERE item_id=?", (rid,))
+                # Tasks only for this item go with it; tasks shared with other items just drop it.
+                # The history and documents stay, unlinked.
+                for table in ("tasks", "log"):
+                    for row in self.db.execute(f"SELECT id, item_id, item_ids FROM {table}").fetchall():
+                        ids = json.loads(row["item_ids"]) if row["item_ids"] else [row["item_id"]] if row["item_id"] else []
+                        if rid not in ids:
+                            continue
+                        ids = [i for i in ids if i != rid]
+                        if table == "tasks" and not ids:
+                            self.db.execute("DELETE FROM tasks WHERE id=?", (row["id"],))
+                        else:
+                            self.db.execute(f"UPDATE {table} SET item_id=?, item_ids=? WHERE id=?",
+                                            (ids[0] if ids else None, json.dumps(ids) if ids else None, row["id"]))
             if kind == "projects":
                 # Its checklist goes with it; documents stay, unlinked from the project and its steps.
                 self.db.execute("UPDATE documents SET checklist_id=NULL WHERE checklist_id IN "
@@ -292,7 +332,8 @@ class Store:
         if not task:
             raise Invalid("no such task")
         entry = self.create("log", {
-            "task_id": task_id, "title": task["title"], "item_id": task["item_id"], "done_on": done_on,
+            "task_id": task_id, "title": task["title"], "item_id": task["item_id"],
+            "item_ids": json.dumps(task["item_ids"]) if task["item_ids"] else None, "done_on": done_on,
             "notes": notes, "cost": cost, "contact_id": contact_id or task["contact_id"], "done_by": done_by,
         })
         changes: dict = {"last_done": max(done_on, task["last_done"] or "")}
@@ -342,7 +383,7 @@ class Store:
         items = {i["id"]: i for i in self.all("items")}
         tasks = [x for x in self.all("tasks") if x["active"]]
         out_task = lambda x: {"id": x["id"], "title": x["title"], "due": x["next_due"],
-                              "item": items.get(x["item_id"], {}).get("name")}
+                              "item": ", ".join(items[i]["name"] for i in x["item_ids"] if i in items) or None}
         return {
             "overdue": [out_task(x) for x in tasks if x["next_due"] < t],
             "due_today": [out_task(x) for x in tasks if x["next_due"] == t],

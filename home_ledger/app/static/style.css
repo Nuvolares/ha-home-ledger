@@ -418,3 +418,17 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
   border: 1px solid var(--border);
   background: var(--surface-2);
 }
+
+/* item picker (a task for several items) */
+.picker {
+  max-height: 260px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 4px 10px 8px;
+  background: var(--surface);
+}
+.pick-group { border: 0; margin: 0; padding: 4px 0 0; }
+.pick-group + .pick-group { border-top: 1px solid var(--border); margin-top: 4px; }
+.pick-group legend { padding: 0; }
+.pick-group > label.check { padding-left: 24px; }

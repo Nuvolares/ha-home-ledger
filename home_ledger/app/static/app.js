@@ -58,6 +58,9 @@
   };
   const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
   const sum = (xs) => xs.reduce((a, b) => a + (Number(b) || 0), 0);
+  // The items a task or history entry is for (several for a shared task such as furnace filters).
+  const itemsOf = (r) => (r.item_ids && r.item_ids.length ? r.item_ids : r.item_id ? [r.item_id] : []);
+  const itemNames = (r) => itemsOf(r).map((id) => nameOf("items", id)).filter(Boolean).join(", ");
   const byName = (a, b) => String(a.name || a.title || "").localeCompare(String(b.name || b.title || ""), undefined, { sensitivity: "base" });
   const join = (parts) => parts.filter(Boolean).join(" · ");
 
@@ -202,7 +205,7 @@
   function taskRow(t, showItem = true) {
     const st = taskState(t);
     const last = taskCosts(t).last;
-    const where = join([showItem && nameOf("items", t.item_id), nameOf("areas", t.area_id), every(t), nameOf("contacts", t.contact_id),
+    const where = join([showItem && itemNames(t), nameOf("areas", t.area_id), every(t), nameOf("contacts", t.contact_id),
       t.cost !== null && t.cost !== undefined ? `about ${money(t.cost)}` : last && `last ${money(last.cost)}`]);
     const auto = t.auto && t.active ? `<span class="badge accent" title="${esc(`Logged as done on the due date${t.plan ? ` (${t.plan})` : ""}`)}">Automatic</span>` : "";
     return `<li class="row"><span class="dot ${st}"></span>
@@ -211,7 +214,7 @@
   }
 
   function logRow(l, showItem = true) {
-    const meta = join([fmtD(l.done_on), showItem && nameOf("items", l.item_id), nameOf("contacts", l.contact_id), l.done_by && `logged by ${l.done_by}`]);
+    const meta = join([fmtD(l.done_on), showItem && itemNames(l), nameOf("contacts", l.contact_id), l.done_by && `logged by ${l.done_by}`]);
     return `<li class="row"><span class="dot ok"></span><div class="main" data-act="edit" data-kind="log" data-id="${l.id}">
       <div class="title">${esc(l.title)}</div><div class="meta">${esc(meta)}</div>${l.notes ? `<div class="meta">${esc(l.notes)}</div>` : ""}</div>
       <div class="end">${l.cost !== null && l.cost !== undefined ? `<span class="badge">${esc(money(l.cost))}</span>` : ""}</div></li>`;
@@ -296,7 +299,7 @@
 
   function itemCard(i) {
     const w = warranty(i);
-    const overdue = D.tasks.filter((t) => t.item_id === i.id && t.active && days(t.next_due) < 0).length;
+    const overdue = D.tasks.filter((t) => itemsOf(t).includes(i.id) && t.active && days(t.next_due) < 0).length;
     return `<div class="card link item-card" data-go="items/${i.id}">${itemThumb(i)}<div class="body">
       <div class="name">${esc(i.name)}</div>
       <div class="sub">${esc(join([i.make, i.model]) || i.category || "")}</div>
@@ -436,14 +439,15 @@
       const i = ix.items.get(id);
       if (!i) return null;
       const w = warranty(i);
-      const tasks = D.tasks.filter((t) => t.item_id === id).sort((a, b) => b.active - a.active || a.next_due.localeCompare(b.next_due));
-      const log = D.log.filter((l) => l.item_id === id);
+      const tasks = D.tasks.filter((t) => itemsOf(t).includes(id)).sort((a, b) => b.active - a.active || a.next_due.localeCompare(b.next_due));
+      const log = D.log.filter((l) => itemsOf(l).includes(id));
       const docs = D.documents.filter((d) => d.item_id === id);
       const photos = docs.filter(isImg);
       const files = docs.filter((d) => !isImg(d));
       const photo = itemPhoto(i);
       const projects = D.projects.filter((p) => p.item_id === id);
-      const spent = sum(log.map((l) => l.cost)) + sum(projects.map((p) => p.cost));
+      const spent = sum(log.map((l) => l.cost / itemsOf(l).length)) // a shared job is split between its items
+        + sum(projects.map((p) => p.cost));
       const head = detailHead("items", i.name, esc(join([i.category, nameOf("areas", i.area_id)])),
         btn("Edit", "edit", { kind: "items", id }) + btn("Delete", "del", { kind: "items", id }, "danger"));
       const details = facts([
@@ -524,7 +528,7 @@
     const words = q.split(/\s+/).filter(Boolean);
     const hay = (kind, r) => {
       const parts = Object.values(r).filter((v) => typeof v === "string");
-      parts.push(nameOf("items", r.item_id), nameOf("areas", r.area_id), nameOf("contacts", r.contact_id));
+      parts.push(itemNames(r), nameOf("areas", r.area_id), nameOf("contacts", r.contact_id));
       if (kind === "documents") parts.push(KIND_LABEL[r.kind]);
       if (kind === "items") parts.push(...D.areas.filter((a) => a.id === r.area_id).map((a) => a.name));
       const text = parts.join(" ").toLowerCase();
@@ -582,6 +586,21 @@
     const b = e.target.closest("[data-dbtn]");
     if (b) runButton(dlgButtons[Number(b.dataset.dbtn)], b);
   });
+  // Item picker: a category box ticks its items; the items keep the category box and the count in step.
+  $("#dialog-body").addEventListener("change", (e) => {
+    const el = e.target;
+    const body = $("#dialog-body");
+    if (el.dataset.pickAll !== undefined) {
+      body.querySelectorAll(`[data-pick="${el.dataset.pickAll}"]`).forEach((b) => { b.checked = el.checked; });
+    } else if (el.dataset.pick !== undefined) {
+      const group = [...body.querySelectorAll(`[data-pick="${el.dataset.pick}"]`)];
+      const all = body.querySelector(`[data-pick-all="${el.dataset.pick}"]`);
+      if (all) all.checked = group.every((b) => b.checked);
+    } else return;
+    const n = body.querySelectorAll("[data-pick]:checked").length;
+    const count = body.querySelector("[data-pick-count]");
+    if (count) count.textContent = n ? `${n} selected` : "none selected";
+  });
   $("#dialog-form").addEventListener("submit", (e) => {
     // Enter in a field: the main button, never just closing the dialog.
     e.preventDefault();
@@ -601,7 +620,7 @@
       F("area_id", "Room", "ref:areas"), F("make", "Make"), F("model", "Model"), F("serial", "Serial number"), F("price", "Price", "num"),
       F("purchased_on", "Purchased", "date"), F("installed_on", "Installed", "date"), F("warranty_until", "Warranty until", "date"),
       F("vendor", "Bought from"), F("contact_id", "Service contact", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
-    tasks: [F("title", "Task", "text", { req: 1, wide: 1, ph: "e.g. Replace the furnace filter" }), F("item_id", "For item", "ref:items"),
+    tasks: [F("title", "Task", "text", { req: 1, wide: 1, ph: "e.g. Replace the furnace filter" }), F("item_ids", "For items", "refs:items", { wide: 1 }),
       F("area_id", "Room", "ref:areas"), F("every", "Repeat every", "repeat"), F("next_due", "Next due", "date", { req: 1 }),
       F("cost", "Usual cost", "num"), F("contact_id", "Who does it", "ref:contacts"),
       F("auto", "Done automatically on the due date: a subscription or service plan covers it", "bool"),
@@ -609,7 +628,7 @@
       F("notes", "Notes", "textarea", { wide: 1 }),
       F("active", "Active (clear to pause this task)", "bool", { editOnly: 1 })],
     log: [F("title", "What was done", "text", { req: 1, wide: 1 }), F("done_on", "Date", "date", { req: 1 }), F("cost", "Cost", "num"),
-      F("item_id", "Item", "ref:items"), F("contact_id", "Done by (contact)", "ref:contacts"), F("done_by", "Logged by", "text", { editOnly: 1, wide: 1 }),
+      F("contact_id", "Done by (contact)", "ref:contacts"), F("item_ids", "Items", "refs:items", { wide: 1 }), F("done_by", "Logged by", "text", { editOnly: 1, wide: 1 }),
       F("notes", "Notes", "textarea", { wide: 1 })],
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
       F("email", "Email", "email"), F("website", "Website", "url"), F("address", "Address", "textarea", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
@@ -644,6 +663,7 @@
         ${cur ? `<span class="thumb" style="width:48px;height:48px;background-image:url('${fileUrl(cur, true)}')"></span>` : ""}
         <input id="${id}" name="photo" type="file" accept="image/*"></div></div>`;
     }
+    if (f.t === "refs:items") return itemPicker(f, itemsOf(rec));
     if (f.t === "bool") {
       return `<div class="field wide"><label class="check"><input type="checkbox" name="${f.k}"${v ? " checked" : ""}> ${esc(f.l)}</label></div>`;
     } else if (f.t === "textarea") {
@@ -673,6 +693,27 @@
     return `<div class="field${f.wide ? " wide" : ""}"><label for="${id}">${esc(f.l)}${f.req ? " *" : ""}</label>${input}</div>`;
   }
 
+  // Items to tick, grouped by category; a category's box ticks all of its items at once.
+  function itemPicker(f, chosen) {
+    const sel = new Set(chosen);
+    if (!D.items.length) return `<div class="field wide"><label>${esc(f.l)}</label><p class="hint">No items in the inventory yet.</p></div>`;
+    const groups = new Map();
+    for (const i of [...D.items].sort(byName)) {
+      const c = i.category || "Other";
+      if (!groups.has(c)) groups.set(c, []);
+      groups.get(c).push(i);
+    }
+    const body = [...groups].sort(([a], [b]) => (a === "Other") - (b === "Other") || a.localeCompare(b)).map(([cat, items], g) => {
+      const all = items.every((i) => sel.has(i.id));
+      return `<fieldset class="pick-group"><legend><label class="check"><input type="checkbox" data-pick-all="${g}"${all ? " checked" : ""}>
+        <strong>${esc(cat)}</strong> <span class="muted small">(${items.length})</span></label></legend>
+        ${items.map((i) => `<label class="check"><input type="checkbox" name="${f.k}" value="${i.id}" data-pick="${g}"${sel.has(i.id) ? " checked" : ""}>
+          ${esc(i.name)}${i.area_id ? ` <span class="muted small">${esc(nameOf("areas", i.area_id))}</span>` : ""}</label>`).join("")}</fieldset>`;
+    }).join("");
+    return `<div class="field wide"><label>${esc(f.l)} <span class="muted small" data-pick-count>${sel.size ? `${sel.size} selected` : "none selected"}</span></label>
+      <div class="picker">${body}</div></div>`;
+  }
+
   function collect(form, fields, isNew) {
     const out = {};
     for (const f of fields) {
@@ -680,6 +721,10 @@
       if (f.t === "repeat") {
         out.every = Math.max(0, parseInt(form.elements.every.value || "0", 10) || 0);
         out.unit = form.elements.unit.value;
+        continue;
+      }
+      if (f.t === "refs:items") {
+        out[f.k] = [...form.querySelectorAll(`input[name="${f.k}"]:checked`)].map((el) => Number(el.value));
         continue;
       }
       const el = form.elements[f.k];
@@ -696,6 +741,7 @@
     const item = d.item ? ix.items.get(Number(d.item)) : null;
     const rec = {
       item_id: item ? item.id : null,
+      item_ids: item ? [item.id] : [],
       area_id: item ? item.area_id : d.area && d.area !== "all" && d.area !== "none" ? Number(d.area) : null,
       project_id: d.project ? Number(d.project) : null,
       contact_id: item ? item.contact_id : null,
@@ -713,7 +759,7 @@
 
   function deleteText(kind, rec) {
     const name = rec.name || rec.title;
-    if (kind === "items") return `Delete ${name}? Its maintenance tasks are deleted too. Its history, documents and projects stay, without the link.`;
+    if (kind === "items") return `Delete ${name}? Maintenance tasks only for this item are deleted too; tasks shared with other items just drop it. Its history, documents and projects stay, without the link.`;
     if (kind === "documents") return `Delete ${name}? The stored file is removed for good.`;
     if (kind === "tasks") return `Delete the task "${name}"? Work already logged for it stays in the history.`;
     if (kind === "areas") return `Delete the room ${name}? Items in it stay, without a room.`;
@@ -860,7 +906,7 @@
     const out = [];
     for (const [re, ts] of SUGGEST_KEYWORDS) if (re.test(text)) out.push(...ts);
     out.push(...(SUGGEST_CATEGORY[item.category] || []));
-    const have = new Set(D.tasks.filter((t) => t.item_id === item.id).map((t) => t.title.toLowerCase()));
+    const have = new Set(D.tasks.filter((t) => itemsOf(t).includes(item.id)).map((t) => t.title.toLowerCase()));
     const seen = new Set();
     return out.filter(([title]) => {
       const k = title.toLowerCase();

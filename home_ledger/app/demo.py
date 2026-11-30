@@ -1,4 +1,5 @@
 """Made-up house for previews and the build check (HL_DEMO=1)."""
+import json
 from datetime import date, timedelta
 
 from store import DEFAULT_CHECKLIST, Store
@@ -64,6 +65,9 @@ def seed(store: Store) -> None:
     task(title="Winter service for the mower", item_id=mower, every=1, unit="years", next_due=d(75), cost=149,
          auto=1, plan="Husqvarna Care")
     task(title="Bleed radiators", area_id=area["Whole house"], every=1, unit="years", next_due=d(12))
+    task(title="Check hoses and connections for leaks", item_id=dishwasher,
+         item_ids=json.dumps([dishwasher, water, boiler]), every=6, unit="months",
+         next_due=d(30))
     t_roof = task(title="Roof inspection", item_id=roof, every=2, unit="years", next_due=d(500),
                   contact_id=contact["Roofer"])
 

@@ -51,7 +51,7 @@ jobs:
           for i in $(seq 1 30); do curl -sf http://localhost:8099/api/all > /dev/null && break; sleep 1; done
           B=http://localhost:8099
           J='Content-Type: application/json'
-          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['items']) == 7 and len(d['tasks']) == 9 and d['today'], d.keys(); print(len(d['items']), 'items')"
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert len(d['items']) == 7 and len(d['tasks']) == 10 and d['today'], d.keys(); print(len(d['items']), 'items')"
           curl -sf $B/ | grep -q 'static/app.js?v='
           curl -sfI "$B/static/app.js?v=x" | grep -qi 'cache-control: no-cache'
 
@@ -93,6 +93,22 @@ jobs:
           assert demo["auto"] == 1 and demo["plan"] == "Husqvarna Care", demo
           print(len(logs), "automatic entries")
           EOF
+
+          # one task for several items: done logs it for all of them; deleting items only drops them
+          NEWID='import json,sys; print(json.load(sys.stdin)["id"])'
+          U1=$(curl -sf -X POST -H "$J" -d '{"name":"Furnace 1","category":"Heating & cooling"}' $B/api/items | python -c "$NEWID")
+          U2=$(curl -sf -X POST -H "$J" -d '{"name":"Furnace 2","category":"Heating & cooling"}' $B/api/items | python -c "$NEWID")
+          U3=$(curl -sf -X POST -H "$J" -d '{"name":"Air handler","category":"Heating & cooling"}' $B/api/items | python -c "$NEWID")
+          FILT=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Replace air filters\",\"item_ids\":[$U1,$U2,$U3],\"every\":3,\"unit\":\"months\",\"next_due\":\"2099-01-01\"}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U1,$U2,$U3] and r['item_id'] == $U1, r; print(r['id'])")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X PUT -H "$J" -d '{"item_ids":[99999]}' $B/api/tasks/$FILT)" = 400
+          curl -sf -X POST -H "$J" -d '{"done_on":"2026-03-01","cost":"60"}' $B/api/tasks/$FILT/done | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U1,$U2,$U3], r"
+          curl -sf -X POST -H "$J" -d "{\"title\":\"Old style\",\"item_id\":$U2,\"next_due\":\"2099-01-01\"}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_ids'] == [$U2], r"
+          curl -sf -X PUT -H "$J" -d "{\"item_ids\":[$U3,$U2]}" $B/api/tasks/$FILT | python -c "import json,sys; r=json.load(sys.stdin); assert r['item_id'] == $U3 and r['item_ids'] == [$U3,$U2], r"
+          curl -sf -X DELETE $B/api/items/$U3 > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$FILT][0]; assert t['item_ids'] == [$U2] and t['item_id'] == $U2, t; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1,$U2], l; h=[x for x in d['tasks'] if x['title']=='Check hoses and connections for leaks'][0]; assert len(h['item_ids']) == 3, h"
+          curl -sf -X DELETE $B/api/items/$U2 > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert not [x for x in d['tasks'] if x['id']==$FILT or x['title']=='Old style']; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1], l"
+          curl -sf -X DELETE $B/api/items/$U1 > /dev/null
 
           # uploads: a photo gets a thumbnail; HTML is never shown as a page
           python -c "from PIL import Image; Image.new('RGB', (1600, 1200), (20, 120, 100)).save('/tmp/plate.png')"

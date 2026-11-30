@@ -36,6 +36,18 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
 
+## One task for several items
+
+Some jobs are done on several units at once, such as replacing the air
+filters in two furnaces and an air handler. Create one task and tick every
+item it is for under **For items**; items are grouped by category, and the
+category's box selects all of them. The task shows on each item's page, and
+one **Done** logs the work for all of them. On an item's page, the cost of
+a shared job is split evenly between its items in **Spent on it**.
+
+Deleting an item removes it from shared tasks; a task is deleted only when
+none of its items are left.
+
 ## Maintenance costs and service plans
 
 Give a task its **usual cost**, and that amount is filled in when you mark

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- **One task for several items**: pick every unit a task is for, such as the
+  air filters in two furnaces and an air handler. A category's box selects
+  all of its items. One **Done** logs the work for all of them, and the task
+  shows on each item's page.
+
 ## 0.4.0
 
 - **Automatic tasks**: mark a task as covered by a subscription or service
