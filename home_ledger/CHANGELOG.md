@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+
+- **Maintenance by category**: Upcoming and History are grouped into folds by
+  the category of their items (Heating & cooling, Appliance, ...). A fold
+  shows how many tasks it holds, what is overdue or due soon and the next
+  date, and opens to list them. Folds stay as you left them. **By due date**
+  and **By date** switch back to the plain lists.
+
 ## 0.7.0
 
 - **Invoices with work done**: attach an invoice or receipt when you log

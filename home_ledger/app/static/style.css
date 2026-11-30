@@ -432,3 +432,34 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .pick-group + .pick-group { border-top: 1px solid var(--border); margin-top: 4px; }
 .pick-group legend { padding: 0; }
 .pick-group > label.check { padding-left: 24px; }
+
+/* folds: maintenance grouped by category */
+.fold { border-bottom: 1px solid var(--border); }
+.fold:last-child { border-bottom: 0; }
+.fold > summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  padding: 12px 4px;
+  cursor: pointer;
+  list-style: none;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  flex: none;
+}
+.fold[open] > summary::before { transform: rotate(45deg); }
+.fold-title { font-weight: 600; }
+.fold-badges { margin-left: auto; display: flex; gap: 4px; }
+.fold > .rows { margin: 0 0 10px 17px; }
+.section-title + .fold { border-top: 0; }
+.toolbar > .chips { margin-bottom: 0; }
+.toolbar > .chips + .chips { margin-left: auto; }

@@ -36,6 +36,17 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
 
+## Maintenance by category
+
+Under **Maintenance**, Upcoming and History are grouped by the category of
+the items (Heating & cooling for furnaces and air handlers, Appliance, and so
+on); tasks without an item are under **General**. Each category is a fold:
+closed, it shows how many tasks it holds, how many are overdue or due soon
+and when the next one is due; select it to see the tasks. Categories with
+something overdue come first. History is grouped by year, then category,
+with the cost of each. Folds stay open or closed as you left them. Switch
+to **By due date** (or **By date** in History) for the plain lists.
+
 ## One task for several items
 
 Some jobs are done on several units at once, such as replacing the air

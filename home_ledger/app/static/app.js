@@ -66,7 +66,8 @@
 
   let D = null; // everything from the server
   const ix = {}; // kind -> Map(id -> record)
-  const S = { q: "", area: local.get("area", "all"), docKind: "all", taskView: "upcoming" };
+  const S = { q: "", area: local.get("area", "all"), docKind: "all", taskView: "upcoming", taskGroup: local.get("taskGroup", "category"),
+    openGroups: new Set(local.get("openGroups", [])) };
 
   async function api(method, path, body) {
     const opt = { method, headers: {} };
@@ -215,6 +216,32 @@
       <div class="title">${esc(p.name)}</div><div class="meta">${esc(join([seasonText(p), p.active ? plural(tasks.length, "task") : "ended", p.notes]))}</div>
       ${tasks.length ? `<div class="meta">${esc(tasks.map((t) => t.title).join(", "))}</div>` : ""}</div></li>`;
   }
+
+  // A task or history entry belongs to the category of its items (Heating & cooling for furnaces and air
+  // handlers); tasks without an item are "General".
+  function categoryOf(r) {
+    const items = itemsOf(r).map((id) => ix.items.get(id)).filter(Boolean);
+    if (!items.length) return "General";
+    return (items.find((i) => i.category) || {}).category || "Other items";
+  }
+  function byCategory(rows) {
+    const m = new Map();
+    for (const r of rows) { const c = categoryOf(r); if (!m.has(c)) m.set(c, []); m.get(c).push(r); }
+    const last = (c) => (c === "General" ? 2 : c === "Other items" ? 1 : 0);
+    return [...m].sort(([a], [b]) => last(a) - last(b) || a.localeCompare(b));
+  }
+  // A fold that stays open or closed across visits.
+  function group(key, title, meta, badges, inner) {
+    return `<details class="fold" data-fold="${esc(key)}"${S.openGroups.has(key) ? " open" : ""}><summary>
+      <span class="fold-title">${esc(title)}</span><span class="muted small">${esc(join(meta))}</span>
+      <span class="fold-badges">${badges}</span></summary>${inner}</details>`;
+  }
+  document.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (!(d instanceof HTMLDetailsElement) || !d.dataset.fold) return;
+    if (d.open) S.openGroups.add(d.dataset.fold); else S.openGroups.delete(d.dataset.fold);
+    local.set("openGroups", [...S.openGroups].slice(-200));
+  }, true);
 
   function taskRow(t, showItem = true) {
     const st = taskState(t);
@@ -402,7 +429,10 @@
         for (const l of D.log) { const y = l.done_on.slice(0, 4); if (!years.has(y)) years.set(y, []); years.get(y).push(l); }
         body = D.log.length ? [...years].map(([y, ls]) => {
           const total = sum(ls.map((l) => l.cost));
-          return `<h3 class="section-title">${esc(y)}${total ? ` · ${esc(money(total))}` : ""}</h3>${list(ls.map((l) => logRow(l)))}`;
+          const rows = S.taskGroup === "category" ? byCategory(ls).map(([cat, xs]) => group(`history:${y}:${cat}`, cat,
+            [`${xs.length} ${xs.length === 1 ? "entry" : "entries"}`, sum(xs.map((l) => l.cost)) ? money(sum(xs.map((l) => l.cost))) : ""], "", list(xs.map((l) => logRow(l))))).join("")
+            : list(ls.map((l) => logRow(l)));
+          return `<h3 class="section-title">${esc(y)}${total ? ` · ${esc(money(total))}` : ""}</h3>${rows}`;
         }).join("") : empty("Nothing logged yet.");
       } else if (S.taskView === "inactive") {
         const rest = D.tasks.filter((t) => !t.active);
@@ -413,11 +443,24 @@
           [`Due in the next ${D.due_soon_days} days`, open.filter((t) => { const n = days(t.next_due); return n >= 0 && n <= D.due_soon_days; })],
           ["Later", open.filter((t) => days(t.next_due) > D.due_soon_days)],
         ].filter(([, ts]) => ts.length);
-        body = groups.length ? groups.map(([title, ts]) => `<h3 class="section-title">${esc(title)}</h3>${list(ts.map((t) => taskRow(t)))}`).join("")
-          : empty("No maintenance planned yet. Add a task, or open an item and select Suggest.");
+        if (!open.length) body = empty("No maintenance planned yet. Add a task, or open an item and select Suggest.");
+        else if (S.taskGroup === "category") {
+          // One fold per category; the most pressing first. Its header says what needs attention.
+          const cats = byCategory(open).map(([cat, ts]) => [cat, ts, Math.min(...ts.map((t) => days(t.next_due)))]).sort((a, b) => a[2] - b[2]);
+          body = cats.map(([cat, ts, first]) => {
+            const late = ts.filter((t) => days(t.next_due) < 0).length;
+            const soon = ts.filter((t) => { const n = days(t.next_due); return n >= 0 && n <= D.due_soon_days; }).length;
+            const badges = (late ? `<span class="badge bad">${late} overdue</span>` : "") + (soon ? `<span class="badge warn">${soon} due soon</span>` : "");
+            const next = ts.find((t) => days(t.next_due) === first);
+            return group(`upcoming:${cat}`, cat, [plural(ts.length, "task"), !late && `next ${dueText(next).replace(/^due /, "")}`], badges, list(ts.map((t) => taskRow(t))));
+          }).join("");
+        } else {
+          body = groups.map(([title, ts]) => `<h3 class="section-title">${esc(title)}</h3>${list(ts.map((t) => taskRow(t)))}`).join("");
+        }
       }
       return `<div class="toolbar"><h2>Maintenance</h2>${btn("Log work", "new", { kind: "log" })}${btn("Add task", "new", { kind: "tasks" }, "primary")}</div>
-        ${chips("taskView", S.taskView, views)}<section class="card">${body}</section>`;
+        <div class="toolbar">${chips("taskView", S.taskView, views)}${S.taskView !== "inactive" ? chips("taskGroup", S.taskGroup, [["category", "By category"], ["date", S.taskView === "history" ? "By date" : "By due date"]]) : ""}</div>
+        <section class="card">${body}</section>`;
     },
 
     documents() {
@@ -1088,7 +1131,7 @@
     },
     chip: (d) => {
       S[d.key] = d.v;
-      if (d.key === "area") local.set("area", d.v);
+      if (d.key === "area" || d.key === "taskGroup") local.set(d.key, d.v);
       render();
     },
     photo: (d) => openPhoto(ix.items.get(Number(d.id))),
