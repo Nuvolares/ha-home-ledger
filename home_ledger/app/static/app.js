@@ -190,12 +190,24 @@
   const btn = (label, act, data = {}, cls = "") => `<button type="button" class="btn ${cls}" data-act="${act}"${Object.entries(data)
     .map(([k, v]) => ` data-${k}="${esc(v)}"`).join("")}>${esc(label)}</button>`;
 
+  // What a task has cost so far, from its history.
+  function taskCosts(t) {
+    const paid = D.log.filter((l) => l.task_id === t.id && l.cost !== null && l.cost !== undefined)
+      .sort((a, b) => b.done_on.localeCompare(a.done_on));
+    const times = D.log.filter((l) => l.task_id === t.id).length;
+    const total = sum(paid.map((l) => l.cost));
+    return { times, paid: paid.length, total, last: paid[0] || null, avg: paid.length ? total / paid.length : 0 };
+  }
+
   function taskRow(t, showItem = true) {
     const st = taskState(t);
-    const where = join([showItem && nameOf("items", t.item_id), nameOf("areas", t.area_id), every(t), nameOf("contacts", t.contact_id)]);
+    const last = taskCosts(t).last;
+    const where = join([showItem && nameOf("items", t.item_id), nameOf("areas", t.area_id), every(t), nameOf("contacts", t.contact_id),
+      t.cost !== null && t.cost !== undefined ? `about ${money(t.cost)}` : last && `last ${money(last.cost)}`]);
+    const auto = t.auto && t.active ? `<span class="badge accent" title="${esc(`Logged as done on the due date${t.plan ? ` (${t.plan})` : ""}`)}">Automatic</span>` : "";
     return `<li class="row"><span class="dot ${st}"></span>
       <div class="main" data-act="edit" data-kind="tasks" data-id="${t.id}"><div class="title">${esc(t.title)}</div><div class="meta">${esc(where)}</div></div>
-      <div class="end"><span class="badge ${st}" title="${esc(fmtD(t.next_due))}">${esc(dueText(t))}</span>${t.active ? btn("Done", "done", { id: t.id }, "small") : ""}</div></li>`;
+      <div class="end">${auto}<span class="badge ${st}" title="${esc(fmtD(t.next_due))}">${esc(dueText(t))}</span>${t.active ? btn("Done", "done", { id: t.id }, "small") : ""}</div></li>`;
   }
 
   function logRow(l, showItem = true) {
@@ -591,7 +603,10 @@
       F("vendor", "Bought from"), F("contact_id", "Service contact", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
     tasks: [F("title", "Task", "text", { req: 1, wide: 1, ph: "e.g. Replace the furnace filter" }), F("item_id", "For item", "ref:items"),
       F("area_id", "Room", "ref:areas"), F("every", "Repeat every", "repeat"), F("next_due", "Next due", "date", { req: 1 }),
-      F("contact_id", "Who does it", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 }),
+      F("cost", "Usual cost", "num"), F("contact_id", "Who does it", "ref:contacts"),
+      F("auto", "Done automatically on the due date: a subscription or service plan covers it", "bool"),
+      F("plan", "Subscription or service plan", "text", { wide: 1, ph: "e.g. Husqvarna Care, boiler service contract" }),
+      F("notes", "Notes", "textarea", { wide: 1 }),
       F("active", "Active (clear to pause this task)", "bool", { editOnly: 1 })],
     log: [F("title", "What was done", "text", { req: 1, wide: 1 }), F("done_on", "Date", "date", { req: 1 }), F("cost", "Cost", "num"),
       F("item_id", "Item", "ref:items"), F("contact_id", "Done by (contact)", "ref:contacts"), F("done_by", "Logged by", "text", { editOnly: 1, wide: 1 }),
@@ -774,7 +789,18 @@
       },
     });
     openDialog({ title: `${isNew ? (kind === "documents" ? "Upload" : "Add") : "Edit"} ${TITLES[kind]}`,
-      body: `<div class="fields">${fields.map((f) => fieldHtml(f, r, isNew)).join("")}</div>`, buttons });
+      body: (kind === "tasks" && !isNew ? costSummary(rec) : "") + `<div class="fields">${fields.map((f) => fieldHtml(f, r, isNew)).join("")}</div>`, buttons });
+  }
+
+  function costSummary(t) {
+    const c = taskCosts(t);
+    if (!c.times) return `<p class="hint" style="margin-top:0">Not done yet.</p>`;
+    const parts = [`Done ${c.times === 1 ? "once" : `${c.times} times`}`];
+    if (c.paid) {
+      parts.push(`last ${money(c.last.cost)} on ${fmtD(c.last.done_on)}`);
+      if (c.paid > 1) parts.push(`${money(c.avg)} on average`, `${money(c.total)} in total`);
+    }
+    return `<p class="hint" style="margin-top:0">${esc(parts.join(" · "))}</p>`;
   }
 
   function checkPhoto(file) {
@@ -815,7 +841,7 @@
     if (!t) return;
     const fields = [F("done_on", "Done on", "date", { req: 1 }), F("cost", "Cost", "num"),
       F("contact_id", "Done by (contact)", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })];
-    const rec = { done_on: D.today, contact_id: t.contact_id };
+    const rec = { done_on: D.today, contact_id: t.contact_id, cost: t.cost };
     const hint = t.every ? `Next due ${every(t)} after this date.` : "This is a one-time task, so it's finished afterwards.";
     openDialog({
       title: `Done: ${t.title}`,

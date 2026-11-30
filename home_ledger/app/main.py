@@ -135,6 +135,8 @@ async def api_all(request: web.Request) -> web.Response:
     """Everything at once: a household's ledger is small, and the page filters and searches it."""
     store: Store = request.app["store"]
     ha: HomeAssistant | None = request.app["ha"]
+    if await asyncio.to_thread(store.auto_complete, today(request.app)):
+        changed(request)
     data = await asyncio.to_thread(store.dump)
     for doc in data["documents"]:
         doc.pop("file", None)
@@ -438,6 +440,20 @@ async def first_areas(app: web.Application) -> None:
     store.set_meta("areas_seeded", "1")
 
 
+async def auto_tasks(app: web.Application) -> None:
+    """Tasks covered by a subscription or service plan are logged as done on their due date."""
+    while True:
+        try:
+            done = await asyncio.to_thread(app["store"].auto_complete, today(app))
+            if done:
+                log.info("Done automatically: %s", ", ".join(done))
+                if app["ha"]:
+                    app["ha"].changed()
+        except Exception:  # noqa: BLE001 - keep the loop alive; the next run tries again
+            log.exception("Automatic tasks failed")
+        await asyncio.sleep(300)
+
+
 async def on_startup(app: web.Application) -> None:
     app["http"] = aiohttp.ClientSession()
     app["tasks"] = []
@@ -446,6 +462,7 @@ async def on_startup(app: web.Application) -> None:
     else:
         app["ha"] = HomeAssistant(app["http"], app["store"], app["opts"])
         app["tasks"] += [asyncio.create_task(app["ha"].run()), asyncio.create_task(first_areas(app))]
+    app["tasks"].append(asyncio.create_task(auto_tasks(app)))
 
 
 async def on_cleanup(app: web.Application) -> None:

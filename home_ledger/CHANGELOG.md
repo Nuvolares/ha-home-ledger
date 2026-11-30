@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.4.0
+
+- **Automatic tasks**: mark a task as covered by a subscription or service
+  plan and it is logged as done on its due date, with its usual cost, and
+  sends no reminders.
+- **Usual cost** on maintenance tasks; it fills in the cost when you mark the
+  task done.
+- A task's cost history (last cost, average, total) shows when you open it,
+  and the usual or last cost shows in the task list.
+
 ## 0.3.0
 
 - **Item photos**: add a photo when adding or editing an item, or with **Add

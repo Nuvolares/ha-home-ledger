@@ -44,6 +44,9 @@ FIELDS: dict[str, dict] = {
     "tasks": {
         "title": "text!", "item_id": "ref:items", "area_id": "ref:areas", "every": "int",
         "unit": UNITS, "next_due": "date!", "contact_id": "ref:contacts", "notes": "text", "active": "bool",
+        # cost: what it usually costs. auto: done by itself on the due date, because a subscription or
+        # service plan (named in plan) covers it.
+        "cost": "num", "auto": "bool", "plan": "text",
     },
     "log": {
         "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "done_on": "date!",
@@ -72,7 +75,7 @@ EXTRA_COLUMNS = {
     "tasks": {"last_done": "TEXT", "notified_due": "TEXT"},
     "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT"},
 }
-DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months"}, "projects": {"status": "planned"},
+DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months", "auto": False}, "projects": {"status": "planned"},
             "documents": {"kind": "other"}, "checklist": {"status": "open"}}
 SQL_TYPES = {"text": "TEXT", "date": "TEXT", "num": "REAL", "int": "INTEGER", "bool": "INTEGER"}
 
@@ -149,6 +152,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.lock = threading.Lock()
+        self.auto_lock = threading.Lock()  # one automatic run at a time, so nothing is logged twice
         with self.lock, self.db:
             self.db.execute("PRAGMA journal_mode=WAL")
             self.db.execute("PRAGMA foreign_keys=OFF")
@@ -300,6 +304,26 @@ class Store:
             changes["active"] = 0  # a one-off task is finished
         self.update("tasks", task_id, {}, changes)
         return entry
+
+    def auto_complete(self, today: date) -> list[str]:
+        """Log automatic tasks (subscription or service plan) as done on each due date up to today."""
+        with self.auto_lock:
+            return self._auto_complete(today.isoformat())
+
+    def _auto_complete(self, t: str) -> list[str]:
+        done: list[str] = []
+        for task in self.all("tasks"):
+            if not (task["active"] and task["auto"]):
+                continue
+            for _ in range(100):  # catches up on dates missed while the app was off, within reason
+                if not task or not task["active"] or task["next_due"] > t:
+                    break
+                plan = f": {task['plan']}" if task["plan"] else ""
+                self.complete(task["id"], task["next_due"], f"Done automatically (subscription or service plan{plan})",
+                              task["cost"], None, "Automatic")
+                done.append(task["title"])
+                task = self.get("tasks", task["id"])
+        return done
 
     def skip(self, task_id: int) -> dict:
         """Move a repeating task to its next date without logging it as done."""

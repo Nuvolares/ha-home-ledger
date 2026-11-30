@@ -51,17 +51,18 @@ def seed(store: Store) -> None:
 
     def task(**kw) -> int:
         base = {"item_id": None, "area_id": None, "every": 0, "unit": "months", "contact_id": None,
-                "notes": None, "active": 1}
+                "notes": None, "active": 1, "cost": None, "auto": 0, "plan": None}
         return store.create("tasks", {**base, **kw})["id"]
 
-    t_boiler = task(title="Annual boiler service", item_id=boiler, every=1, unit="years", next_due=d(-4),
+    t_boiler = task(title="Annual boiler service", item_id=boiler, every=1, unit="years", next_due=d(-4), cost=190,
                     contact_id=contact["Heating & plumbing"], notes="Book in late summer, before the cold.")
     task(title="Clean dishwasher filter", item_id=dishwasher, every=1, unit="months", next_due=d(2))
     task(title="Test smoke detectors", item_id=smoke, every=1, unit="years", next_due=d(9))
-    task(title="Clean gutters", area_id=area["Roof & outside"], every=6, unit="months", next_due=d(-20))
+    task(title="Clean gutters", area_id=area["Roof & outside"], every=6, unit="months", next_due=d(-20), cost=80)
     task(title="Refill softener salt", item_id=water, every=8, unit="weeks", next_due=d(40))
     task(title="Clean fridge condenser coils", item_id=fridge, every=1, unit="years", next_due=d(160))
-    task(title="Winter service for the mower", item_id=mower, every=1, unit="years", next_due=d(75))
+    task(title="Winter service for the mower", item_id=mower, every=1, unit="years", next_due=d(75), cost=149,
+         auto=1, plan="Husqvarna Care")
     task(title="Bleed radiators", area_id=area["Whole house"], every=1, unit="years", next_due=d(12))
     t_roof = task(title="Roof inspection", item_id=roof, every=2, unit="years", next_due=d(500),
                   contact_id=contact["Roofer"])

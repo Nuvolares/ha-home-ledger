@@ -36,6 +36,22 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
 
+## Maintenance costs and service plans
+
+Give a task its **usual cost**, and that amount is filled in when you mark
+the task done; change it if the bill was different. Every cost is kept in
+the history, which feeds the totals on the overview, on items and on
+contacts. Opening a task shows what it has cost so far: the last cost, the
+average and the total.
+
+If a subscription or service plan takes care of a task, for example a
+mower care plan or a boiler service contract, tick **Done automatically on
+the due date** and name the plan. On each due date the task is logged as
+done, with its usual cost and the plan in the notes, and the next date is
+set. Automatic tasks send no reminders. If you switch it on for a task that
+is already overdue, the missed dates are logged straight away. You can still
+mark an automatic task done yourself, for example when the visit came early.
+
 ## Item photos
 
 Give an item a photo when you add or edit it, or select **Add photo** on its

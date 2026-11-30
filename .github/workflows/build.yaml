@@ -72,6 +72,28 @@ jobs:
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$ONCE][0]; assert t['active'] == 0, t"
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST $B/api/tasks/$ONCE/skip)" = 400
 
+          # automatic tasks (subscription or service plan): logged on each missed due date, with the usual cost
+          PAST=$(python -c "import datetime; print(datetime.date.today() - datetime.timedelta(days=400))")
+          AUTO=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Mower care\",\"every\":6,\"unit\":\"months\",\"next_due\":\"$PAST\",\"cost\":\"99\",\"auto\":true,\"plan\":\"Care plan\"}" $B/api/tasks | python -c "import json,sys; r=json.load(sys.stdin); assert r['auto'] == 1 and r['cost'] == 99, r; print(r['id'])")
+          AUTO1=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Chimney sweep\",\"every\":0,\"next_due\":\"$PAST\",\"auto\":true}" $B/api/tasks | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          LATER=$(curl -sf -X POST -H "$J" -d '{"title":"Later","every":1,"unit":"years","next_due":"2099-01-01","auto":true}' $B/api/tasks | python -c "import json,sys; print(json.load(sys.stdin)['id'])")
+          curl -sf $B/api/all > /tmp/all.json
+          curl -sf $B/api/all > /tmp/all2.json
+          python - <<EOF
+          import json
+          d, d2 = json.load(open("/tmp/all.json")), json.load(open("/tmp/all2.json"))
+          t = {x["id"]: x for x in d["tasks"]}
+          logs = [l for l in d["log"] if l["task_id"] == $AUTO]
+          assert len(logs) >= 2 and all(l["cost"] == 99 and l["done_by"] == "Automatic" and "Care plan" in l["notes"] for l in logs), logs
+          assert t[$AUTO]["next_due"] > d["today"] and t[$AUTO]["active"] == 1, t[$AUTO]
+          assert t[$AUTO1]["active"] == 0 and len([l for l in d["log"] if l["task_id"] == $AUTO1]) == 1, t[$AUTO1]
+          assert t[$LATER]["next_due"] == "2099-01-01" and not [l for l in d["log"] if l["task_id"] == $LATER]
+          assert len(d2["log"]) == len(d["log"]), "logged twice"
+          demo = [x for x in d["tasks"] if x["title"] == "Winter service for the mower"][0]
+          assert demo["auto"] == 1 and demo["plan"] == "Husqvarna Care", demo
+          print(len(logs), "automatic entries")
+          EOF
+
           # uploads: a photo gets a thumbnail; HTML is never shown as a page
           python -c "from PIL import Image; Image.new('RGB', (1600, 1200), (20, 120, 100)).save('/tmp/plate.png')"
           printf '<script>alert(1)</script>' > /tmp/evil.html
