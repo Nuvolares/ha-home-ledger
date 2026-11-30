@@ -83,8 +83,11 @@ FIELDS: dict[str, dict] = {
 }
 # Set by the server only, never from a request body.
 EXTRA_COLUMNS = {
+    # photo_lookup: the make and model last searched online, so each is searched once.
+    "items": {"photo_lookup": "TEXT"},
     "tasks": {"last_done": "TEXT", "notified_due": "TEXT"},
-    "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT"},
+    "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT",
+                  "source_url": "TEXT"},  # where a photo found online came from
 }
 DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months", "auto": False}, "projects": {"status": "planned"},
             "documents": {"kind": "other"}, "checklist": {"status": "open"}, "plans": {"active": True}}
@@ -336,6 +339,56 @@ class Store:
                         self.db.execute(f"UPDATE {table} SET {column}=NULL WHERE {column}=?", (rid,))
             self.db.execute(f"DELETE FROM {kind} WHERE id=?", (rid,))
         return files
+
+    # --- photos found online -----------------------------------------------------------
+
+    def _has_picture(self, item_id: int) -> bool:
+        """Whether the item has a photo or any picture among its documents."""
+        return bool(self.db.execute(
+            "SELECT 1 FROM items WHERE id=? AND photo_id IS NOT NULL UNION ALL "
+            "SELECT 1 FROM documents WHERE mime LIKE 'image/%' AND (item_id=? OR EXISTS "
+            "(SELECT 1 FROM json_each(documents.item_ids) WHERE value=?)) LIMIT 1",
+            (item_id, item_id, item_id)).fetchone())
+
+    def needs_photo(self) -> list[dict]:
+        """Items without any picture, for the background search."""
+        with self.lock:
+            rows = self.db.execute("SELECT * FROM items WHERE photo_id IS NULL ORDER BY id").fetchall()
+            return [self._row("items", r) for r in rows if not self._has_picture(r["id"])]
+
+    def set_photo_lookup(self, item_id: int, query: str) -> None:
+        with self.lock, self.db:
+            self.db.execute("UPDATE items SET photo_lookup=? WHERE id=?", (query, item_id))
+
+    def add_found_photo(self, item_id: int, query: str, values: dict, extra: dict,
+                        replace: bool) -> tuple[dict | None, list[str]]:
+        """Store a photo found online as the item's photo.
+
+        Automatic (replace False): only while the item still has no picture at all, so a photo the
+        user added meanwhile always wins. Picked by the user (replace True): it becomes the photo, and
+        an earlier photo found online for this item alone is removed. Returns (document or None,
+        stored files no longer used).
+        """
+        old_files: list[str] = []
+        now = time.time()
+        with self.lock, self.db:
+            item = self.db.execute("SELECT id, photo_id FROM items WHERE id=?", (item_id,)).fetchone()
+            if not item or (not replace and self._has_picture(item_id)):
+                return None, []
+            old = item["photo_id"] and self.db.execute(
+                "SELECT id, file, thumb, item_ids FROM documents WHERE id=? AND source_url IS NOT NULL",
+                (item["photo_id"],)).fetchone()
+            if old and json.loads(old["item_ids"] or "[]") in ([], [item_id]):
+                self.db.execute("DELETE FROM documents WHERE id=?", (old["id"],))
+                old_files = [f for f in (old["file"], old["thumb"]) if f]
+            values = {**values, **extra, "item_id": item_id, "item_ids": json.dumps([item_id])}
+            cols = ["created", "updated", *values]
+            doc_id = self.db.execute(
+                f"INSERT INTO documents ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                (now, now, *values.values())).lastrowid
+            self.db.execute("UPDATE items SET photo_id=?, photo_lookup=?, updated=? WHERE id=?",
+                            (doc_id, query, now, item_id))
+        return self.get("documents", doc_id), old_files
 
     # --- project checklists -----------------------------------------------------------
 

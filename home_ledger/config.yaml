@@ -1,5 +1,5 @@
 name: Home Ledger
-version: "0.10.1"
+version: "0.11.0"
 slug: home_ledger
 description: >-
   The owner's manual of your home: inventory, maintenance schedule, manuals,
@@ -36,3 +36,4 @@ schema:
   warranty_notice_days: int(0,365)
   max_upload_mb: int(1,500)
   log_level: list(debug|info|warning|error)
+  image_search_key: password?

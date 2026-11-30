@@ -576,8 +576,11 @@
       ]);
       return `${head}<div class="cols">
         ${card("Details", (photo ? `<a class="item-photo" href="${fileUrl(photo)}" target="_blank" rel="noopener" title="Open the full picture"><img src="${fileUrl(photo, true)}" alt="${esc(i.name)}"></a>` : "")
+          + (photo && photo.source_url ? `<p class="hint" style="margin-top:0">Photo found online${/^https?:\/\//.test(photo.source_url)
+            ? ` · <a href="${esc(photo.source_url)}" target="_blank" rel="noopener noreferrer">source</a>` : ""}</p>` : "")
           + (details || empty("No details yet.")) + (i.notes ? `<p class="notes">${esc(i.notes)}</p>` : ""),
-          btn(photo ? "Change photo" : "Add photo", "photo", { id }, "small"))}
+          btn(photo ? "Change photo" : "Add photo", "photo", { id }, "small")
+          + (D.photo_search && i.make && i.model ? btn("Find online", "findPhoto", { id }, "small") : ""))}
         ${card("Maintenance", tasks.length ? list(tasks.map((t) => taskRow(t, false))) : empty("No maintenance for this item yet."),
           btn("Suggest", "suggest", { id }, "small") + btn("Add", "new", { kind: "tasks", item: id }, "small"), tasks.length || null)}
         ${card("Photos and documents", (photos.length ? `<div class="gallery">${photos.map((d) => `<a href="${fileUrl(d)}" target="_blank" rel="noopener" title="${esc(d.title)}" style="background-image:url('${fileUrl(d, d.has_thumb)}')"></a>`).join("")}</div>` : "")
@@ -1033,7 +1036,7 @@
     if (!item) return;
     openDialog({ title: `Photo of ${item.name}`,
       body: `<div class="fields">${fieldHtml(F("photo", "Photo", "photo", { wide: 1 }), item, false)}</div>
-        <p class="hint">The photo is also kept with the item's documents. To show another picture you uploaded, open it there and select Use as item photo.</p>`,
+        <p class="hint">The photo is also kept with the item's documents. To show another picture you uploaded, open it there and select Use as item photo.${D.photo_search ? (item.make && item.model ? " Or select Find online on the item page." : " To find one online, fill in the make and model.") : ""}</p>`,
       buttons: ["spacer", { label: "Cancel" }, { label: "Save", cls: "primary", run: async (form) => {
         const file = checkPhoto(form.elements.photo.files[0]);
         if (!file) throw new Error("Pick a photo.");
@@ -1041,6 +1044,46 @@
         await reload();
         toast(note || "Photo saved");
       } }] });
+  }
+
+  // Pictures found online for the item's make and model; the one picked becomes its photo.
+  let found = null;
+  async function openFindPhoto(item) {
+    if (!item) return;
+    found = null;
+    openDialog({ title: `Find a photo of ${item.name}`, body: '<p class="muted">Searching…</p>', buttons: ["spacer", { label: "Cancel" }] });
+    try {
+      const r = await api("GET", `api/items/${item.id}/photo/search`);
+      if (!dlg.open) return;
+      found = { item: item.id, results: r.results };
+      $("#dialog-body").innerHTML = r.results.length
+        ? `<p class="muted" style="margin-top:0">Pictures for <b>${esc(r.query)}</b>. Select one to use it as the photo.</p>
+          <div class="found-grid">${r.results.map((c, n) => `<button type="button" data-act="pickPhoto" data-n="${n}" title="${esc(join([c.title, c.source]))}">
+            <img src="${esc(c.thumb)}" alt="${esc(c.title)}" loading="lazy" referrerpolicy="no-referrer"></button>`).join("")}</div>
+          <p class="hint">Found by Brave Search. Check the picture matches your model before you use it.</p>`
+        : empty(`Nothing found for ${r.query}. Check the make and model.`);
+    } catch (err) {
+      if (dlg.open) $("#dialog-body").innerHTML = `<p class="error">${esc(err.message)}</p>`;
+    }
+  }
+
+  async function pickPhoto(n, el) {
+    const c = found && found.results[n];
+    if (!c || el.disabled) return;
+    const all = [...document.querySelectorAll(".found-grid button")];
+    all.forEach((b) => { b.disabled = true; });
+    el.classList.add("busy");
+    try {
+      await api("POST", `api/items/${found.item}/photo`, c);
+      closeDialog();
+      await reload();
+      toast("Photo saved");
+    } catch (err) {
+      all.forEach((b) => { b.disabled = false; });
+      el.classList.remove("busy");
+      $("#dialog-error").textContent = err.message;
+      $("#dialog-error").hidden = false;
+    }
   }
 
   function checkFile(file) {
@@ -1203,6 +1246,8 @@
     },
     spent: () => openSpent(D.today.slice(0, 4)),
     photo: (d) => openPhoto(ix.items.get(Number(d.id))),
+    findPhoto: (d) => openFindPhoto(ix.items.get(Number(d.id))),
+    pickPhoto: (d, el) => pickPhoto(Number(d.n), el),
     toggleNN: () => { S.showNN = !S.showNN; render(); },
     clearSearch:() => { $("#search").value = ""; S.q = ""; render(); },
   };

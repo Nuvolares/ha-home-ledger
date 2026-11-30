@@ -121,6 +121,33 @@ select **Use as item photo**.
 JPEG, PNG, WebP and GIF work. iPhones send a JPEG when you pick a photo here;
 HEIC files copied from elsewhere are stored but can't be shown as a preview.
 
+### Photos found online
+
+With a Brave Search API key, Home Ledger finds photos for you:
+
+1. Get a key at <https://brave.com/search/api/>. Brave includes a free
+   monthly allowance; Home Ledger uses one search per new make and model,
+   plus one each time you select **Find online**.
+2. In Home Assistant, go to **Settings > Apps > Home Ledger >
+   Configuration**, paste it into **Brave Search API key (photos)** and
+   restart the app.
+
+Every item with both a make and a model, and no picture yet, then gets the
+best match as its photo. This happens in the background after you add an
+item or change its make or model, and right after the app starts. An item
+that already has a photo, or any picture among its documents, is left alone,
+so your own photos always win.
+
+Each make and model is looked up once. If you remove a photo that was found
+online, it doesn't come back. To pick a different one, select **Find
+online** on the item's page and choose from the results. The one you pick
+replaces the earlier photo found online. Photos found online say so under the
+picture, with a link to where they came from.
+
+Only the make and model are sent to Brave Search. The picture is downloaded
+from Brave's own copy, not from the site it was found on. Check that it
+shows your model; a search sometimes finds a similar one.
+
 ## Project checklists
 
 Every new project starts with the standard checklist: the steps most
@@ -183,6 +210,8 @@ before they end.
 - `warranty_notice_days`: days before a warranty ends to notify (0 = off).
 - `max_upload_mb`: largest file that can be uploaded.
 - `log_level`: how much detail goes into the log.
+- `image_search_key`: optional Brave Search API key for photos found online
+  (see Item photos).
 
 ## Who can open it
 

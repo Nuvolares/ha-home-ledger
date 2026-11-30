@@ -32,3 +32,10 @@ configuration:
   log_level:
     name: Log level
     description: How much detail the app writes to its log.
+  image_search_key:
+    name: Brave Search API key (photos)
+    description: >-
+      Optional. With a key, items with a make and model but no picture get a
+      photo found online, and the item page can search for others. Only the
+      make and model are sent to Brave Search. Get a key at
+      https://brave.com/search/api/ (it includes a free monthly allowance).

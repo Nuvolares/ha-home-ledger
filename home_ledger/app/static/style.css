@@ -464,3 +464,19 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .toolbar > .chips { margin-bottom: 0; }
 .toolbar > .chips + .chips { margin-left: auto; }
 .bad-text { color: var(--bad); font-weight: 600; }
+
+/* photos found online */
+.found-grid { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); }
+.found-grid button {
+  aspect-ratio: 1;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.found-grid button:hover, .found-grid button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.found-grid button:disabled { cursor: wait; opacity: 0.5; }
+.found-grid button.busy { opacity: 1; outline: 2px solid var(--accent); }
+.found-grid img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }

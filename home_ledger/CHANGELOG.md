@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.11.0
+
+- **Photos found online**: with a Brave Search API key in the app's options
+  (`image_search_key`, from brave.com/search/api), items with a make and
+  model but no picture get a photo found online. A photo you added always
+  wins, and a found photo you remove doesn't come back.
+- **Find online** on an item's page shows the search results to pick a
+  different photo.
+
 ## 0.10.1
 
 - **Recently done** lists work done only again; finished projects no longer

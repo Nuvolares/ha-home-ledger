@@ -29,7 +29,9 @@ jobs:
               print("ok", f)
           cfg = yaml.safe_load(open("home_ledger/config.yaml"))
           tr = yaml.safe_load(open("home_ledger/translations/en.yaml"))["configuration"]
-          assert set(cfg["options"]) == set(cfg["schema"]) == set(tr), "options, schema and translations differ"
+          assert set(cfg["schema"]) == set(tr), "schema and translations differ"
+          assert set(cfg["options"]) <= set(cfg["schema"]), "an option is not in the schema"
+          assert all(str(cfg["schema"][k]).endswith("?") for k in set(cfg["schema"]) - set(cfg["options"])), "a required option has no default"
           EOF
       - name: Dates
         run: |
@@ -206,6 +208,122 @@ jobs:
           test "$(steps $P)" = 0
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); doc=[x for x in d['documents'] if x['id']==$PDOC][0]; assert doc['project_id'] is None and doc['checklist_id'] is None, doc"
           echo "all good"
+
+      - name: Photos found online (against a stand-in for Brave Search)
+        run: |
+          mkdir -p /tmp/stub /tmp/hlp /tmp/hlq
+          python - <<'EOF'
+          from PIL import Image
+          Image.new("RGB", (300, 240), (40, 120, 200)).save("/tmp/stub/big.png")
+          Image.new("RGB", (300, 240), (200, 60, 40)).save("/tmp/stub/other.png")
+          Image.new("RGB", (16, 16), (0, 0, 0)).save("/tmp/stub/icon.png")
+          EOF
+          cat > /tmp/stub/server.py <<'EOF'
+          import json
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from urllib.parse import urlsplit, parse_qs
+          S = "http://127.0.0.1:8098/img/"
+          class H(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  u = urlsplit(self.path)
+                  if u.path == "/res/v1/images/search":
+                      if self.headers.get("X-Subscription-Token") != "test-key":
+                          return self.send_error(401)
+                      q = parse_qs(u.query)["q"][0]
+                      res = [] if "Nothing" in q else [
+                          {"title": "icon", "url": "https://shop.example/icon", "thumbnail": {"src": S + "icon.png"}},
+                          {"title": "elsewhere", "url": "https://x.example/", "thumbnail": {"src": "https://x.example/a.png"}},
+                          {"title": q, "url": "https://shop.example/p", "source": "shop.example", "thumbnail": {"src": S + "big.png"}},
+                          {"title": q + " 2", "url": "https://shop.example/q", "thumbnail": {"src": S + "other.png"}}]
+                      body, ctype = json.dumps({"type": "images", "results": res}).encode(), "application/json"
+                  elif u.path.startswith("/img/"):
+                      body, ctype = open("/tmp/stub/" + u.path[5:], "rb").read(), "image/png"
+                  else:
+                      return self.send_error(404)
+                  self.send_response(200); self.send_header("Content-Type", ctype)
+                  self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
+          HTTPServer(("127.0.0.1", 8098), H).serve_forever()
+          EOF
+          python /tmp/stub/server.py &
+          echo '{"image_search_key": "test-key"}' > /tmp/hlp/options.json
+          cd home_ledger/app
+          export HL_DEMO=1 HL_PORT=8097 HL_IMAGE_SEARCH_URL=http://127.0.0.1:8098/res/v1/images/search
+          HL_DATA_DIR=/tmp/hlp python main.py &
+          APP=$!
+          B=http://localhost:8097
+          J='Content-Type: application/json'
+          for i in $(seq 1 30); do curl -sf $B/api/all > /dev/null && break; sleep 1; done
+          NEWID='import json,sys; print(json.load(sys.stdin)["id"])'
+
+          # every demo item with a make and model gets the first usable match (not the icon, not another site)
+          for i in $(seq 1 30); do
+            curl -sf $B/api/all > /tmp/p.json
+            python -c "import json; d=json.load(open('/tmp/p.json')); assert all(i['photo_id'] for i in d['items'] if i['make'] and i['model'])" 2>/dev/null && break
+            sleep 1
+          done
+          python - <<'EOF'
+          import json
+          d = json.load(open("/tmp/p.json"))
+          assert d["photo_search"] is True and d["photo_error"] is None, d["photo_error"]
+          docs = {x["id"]: x for x in d["documents"]}
+          for i in d["items"]:
+              if not (i["make"] and i["model"]):
+                  assert i["photo_id"] is None, i
+                  continue
+              doc = docs[i["photo_id"]]
+              assert doc["kind"] == "photo" and doc["has_thumb"] and doc["source_url"] == "https://shop.example/p", doc
+              assert doc["item_ids"] == [i["id"]] and doc["mime"] == "image/png", doc
+          print("found", sum(1 for i in d["items"] if i["photo_id"]), "photos")
+          EOF
+
+          # a picture the user added wins: no photo is searched for it
+          OWN=$(curl -sf -X POST -H "$J" -d '{"name":"Own photo"}' $B/api/items | python -c "$NEWID")
+          PIC=$(curl -sf -F "item_id=$OWN" -F "file=@/tmp/stub/other.png;type=image/png" $B/api/documents | python -c "$NEWID")
+          curl -sf -X PUT -H "$J" -d '{"make":"Acme","model":"X1"}' $B/api/items/$OWN > /dev/null
+          # a photo found online and then removed doesn't come back for the same make and model
+          GONE=$(curl -sf -X POST -H "$J" -d '{"name":"Kettle","make":"Acme","model":"K2"}' $B/api/items | python -c "$NEWID")
+          for i in $(seq 1 20); do
+            curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert [i for i in d['items'] if i['id']==$GONE][0]['photo_id']" 2>/dev/null && break
+            sleep 1
+          done
+          GDOC=$(curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); print([i for i in d['items'] if i['id']==$GONE][0]['photo_id'])")
+          curl -sf -X DELETE $B/api/documents/$GDOC > /dev/null
+          curl -sf -X PUT -H "$J" -d '{"model":"K2"}' $B/api/items/$GONE > /dev/null
+          NOTHING=$(curl -sf -X POST -H "$J" -d '{"name":"Mystery","make":"Nothing","model":"Z"}' $B/api/items | python -c "$NEWID")
+          sleep 5
+          curl -sf $B/api/all | python -c "
+          import json,sys; d=json.load(sys.stdin); it={i['id']: i for i in d['items']}
+          assert it[$OWN]['photo_id'] is None and it[$OWN]['photo_lookup'] is None, it[$OWN]
+          assert [x['id'] for x in d['documents'] if $OWN in x['item_ids']] == [$PIC]
+          assert it[$GONE]['photo_id'] is None and it[$GONE]['photo_lookup'] == 'acme k2', it[$GONE]
+          assert it[$NOTHING]['photo_id'] is None and it[$NOTHING]['photo_lookup'] == 'nothing z', it[$NOTHING]"
+
+          # picking by hand: only pictures from the search; the pick replaces an earlier found photo
+          curl -sf $B/api/items/$GONE/photo/search > /tmp/s.json
+          python -c "import json; r=json.load(open('/tmp/s.json')); assert r['query'] == 'Acme K2' and [c['title'] for c in r['results']] == ['icon', 'Acme K2', 'Acme K2 2'], r"
+          pick() { python -c "import json; print(json.dumps(json.load(open('/tmp/s.json'))['results'][$1]))"; }
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d "$(pick 0)" $B/api/items/$GONE/photo)" = 400
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d '{"thumb":"http://169.254.169.254/latest"}' $B/api/items/$GONE/photo)" = 400
+          A=$(curl -sf -X POST -H "$J" -d "$(pick 1)" $B/api/items/$GONE/photo | python -c "$NEWID")
+          B2=$(curl -sf -X POST -H "$J" -d "$(pick 2)" $B/api/items/$GONE/photo | python -c "$NEWID")
+          curl -sf $B/api/all | python -c "
+          import json,sys; d=json.load(sys.stdin)
+          assert [i for i in d['items'] if i['id']==$GONE][0]['photo_id'] == $B2
+          assert [x['id'] for x in d['documents'] if $GONE in x['item_ids']] == [$B2], 'the earlier found photo is removed'"
+          test "$(curl -s -o /dev/null -w '%{http_code}' $B/api/files/$A)" = 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' $B/api/files/$B2)" = 200
+          ROOF=$(curl -sf $B/api/all | python -c "import json,sys; print([i['id'] for i in json.load(sys.stdin)['items'] if i['name']=='Roof'][0])")
+          curl -s $B/api/items/$ROOF/photo/search | grep -q "make and model"
+
+          # a refused key is reported
+          kill $APP; wait $APP || true
+          echo '{"image_search_key": "wrong"}' > /tmp/hlq/options.json
+          HL_DATA_DIR=/tmp/hlq python main.py &
+          for i in $(seq 1 30); do curl -sf $B/api/all > /dev/null && break; sleep 1; done
+          curl -s $B/api/items/1/photo/search | grep -q "refused the API key"
+          for i in $(seq 1 10); do curl -sf $B/api/all | grep -q '"photo_error": "Brave' && break; sleep 1; done
+          curl -sf $B/api/all | grep -q '"photo_error": "Brave'
+          echo "photos ok"
 
   build:
     needs: check

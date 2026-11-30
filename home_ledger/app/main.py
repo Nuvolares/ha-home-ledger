@@ -17,6 +17,7 @@ import aiohttp
 from aiohttp import web
 
 import demo
+import photos
 from ha import HomeAssistant
 from store import FIELDS, Invalid, Store, clean, dumps, parse_date
 
@@ -35,6 +36,7 @@ DEFAULT_OPTIONS = {
     "warranty_notice_days": 30,
     "max_upload_mb": 50,
     "log_level": "info",
+    "image_search_key": "",
 }
 
 ALLOWED_CLIENTS = {"172.30.32.2", "127.0.0.1", "::1"}  # Supervisor ingress proxy + local checks
@@ -148,6 +150,7 @@ async def api_all(request: web.Request) -> web.Response:
         "due_soon_days": int(opts["due_soon_days"]),
         "warranty_days": int(opts["warranty_notice_days"]) or 30,
         "max_upload_mb": int(opts["max_upload_mb"]),
+        "photo_search": bool(search_key(request.app)), "photo_error": request.app["photo_error"],
         "ha": None if DEMO else {"connected": ha.connected, "error": ha.last_error},
         "demo": DEMO,
         "user": user_name(request),
@@ -175,6 +178,8 @@ async def api_create(request: web.Request) -> web.Response:
         if values.get("sort") is None and values.get("project_id"):
             values["sort"] = await asyncio.to_thread(store.next_sort, values["project_id"])
     record = await asyncio.to_thread(store.create, kind, values)
+    if kind == "items":
+        request.app["photo_wake"].set()  # look for a photo of it
     if kind == "projects" and body.get("with_checklist", True):
         # A new project starts with the checklist template (permits, quotes, inspections, ...).
         await asyncio.to_thread(store.add_checklist, record["id"], store.checklist_template())
@@ -204,6 +209,8 @@ async def api_update(request: web.Request) -> web.Response:
     record = await asyncio.to_thread(request.app["store"].update, kind, rid, values)
     if record is None:
         raise web.HTTPNotFound()
+    if kind == "items" and ("make" in values or "model" in values):
+        request.app["photo_wake"].set()
     changed(request)
     return web.json_response(record)
 
@@ -360,6 +367,121 @@ async def api_upload(request: web.Request) -> web.Response:
     return web.json_response(record, status=201)
 
 
+# --- photos found online ------------------------------------------------------------
+
+def search_key(app: web.Application) -> str:
+    return str(app["opts"].get("image_search_key") or "").strip()
+
+
+async def save_found(app: web.Application, item: dict, query: str, cand: dict, got: tuple,
+                     replace: bool) -> dict | None:
+    """Store a downloaded picture as the item's photo (see Store.add_found_photo)."""
+    data, mime, ext = got
+    FILES_DIR.mkdir(parents=True, exist_ok=True)
+    stored = FILES_DIR / f"{uuid.uuid4().hex}.{ext}"
+    thumb = stored.with_name(stored.stem + "_t.jpg")
+    try:
+        await asyncio.to_thread(stored.write_bytes, data)
+        if not await asyncio.to_thread(make_thumb, stored, thumb):
+            raise Invalid("This picture can't be shown. Pick another one.")
+        source = cand.get("page") or ""
+        values = clean("documents", {
+            "title": f"{query} photo", "kind": "photo", "doc_date": today(app).isoformat(),
+            "notes": (f"Found online{' on ' + cand['source'] if cand.get('source') else ''}"
+                      f"{': ' + source if source else ''}")[:2000]})
+        doc, old_files = await asyncio.to_thread(app["store"].add_found_photo, item["id"], query.lower(), values, {
+            "file": stored.name, "original_name": f"{query}.{ext}"[:200], "mime": mime, "size": len(data),
+            "thumb": thumb.name, "source_url": (source or cand["thumb"])[:2000]}, replace)
+    except BaseException:
+        stored.unlink(missing_ok=True)
+        thumb.unlink(missing_ok=True)
+        raise
+    if doc is None:  # the item got a picture meanwhile (or was deleted)
+        stored.unlink(missing_ok=True)
+        thumb.unlink(missing_ok=True)
+        return None
+    for name in old_files:
+        (FILES_DIR / name).unlink(missing_ok=True)
+    if app["ha"]:
+        app["ha"].changed()
+    return doc
+
+
+async def find_missing_photos(app: web.Application) -> None:
+    """Items with a make and model but no picture get the best match, once per make and model."""
+    key = search_key(app)
+    if not key or photos.Image is None:
+        return
+    store: Store = app["store"]
+    for item in await asyncio.to_thread(store.needs_photo):
+        query = photos.query_for(item)
+        if not query or item.get("photo_lookup") == query.lower():
+            continue
+        async with app["photo_lock"]:
+            try:
+                found = await photos.first_photo(app["http"], key, query)
+            except photos.PhotoError as err:
+                app["photo_error"] = str(err)
+                log.warning("Photo search for %s: %s", item["name"], err)
+                return  # a refused key or the limit: try again on the next round
+            app["photo_error"] = None
+            if found and await save_found(app, item, query, *found, replace=False):
+                log.info("Found a photo of %s (%s)", item["name"], query)
+            else:
+                # Searched once; a photo removed later doesn't come back. Changing the make or model
+                # searches again, and the item page can search by hand.
+                await asyncio.to_thread(store.set_photo_lookup, item["id"], query.lower())
+        await asyncio.sleep(1.2)  # Brave's free plan allows one search a second
+
+
+async def photo_finder(app: web.Application) -> None:
+    while True:
+        app["photo_wake"].clear()
+        try:
+            await find_missing_photos(app)
+        except Exception:  # noqa: BLE001 - keep the loop alive; the next run tries again
+            log.exception("Photo search failed")
+        try:
+            await asyncio.wait_for(app["photo_wake"].wait(), 3600)
+        except asyncio.TimeoutError:
+            pass
+
+
+async def item_for_photo(request: web.Request) -> tuple[dict, str]:
+    item = await asyncio.to_thread(request.app["store"].get, "items", record_id(request))
+    if not item:
+        raise web.HTTPNotFound()
+    query = photos.query_for(item)
+    if not query:
+        raise Invalid("Fill in the item's make and model first; the search uses both.")
+    return item, query
+
+
+async def api_photo_search(request: web.Request) -> web.Response:
+    """Pictures for the item's make and model, for picking one by hand."""
+    _, query = await item_for_photo(request)
+    try:
+        results = await photos.search(request.app["http"], search_key(request.app), query)
+    except photos.PhotoError as err:
+        raise Invalid(str(err))
+    return web.json_response({"query": query, "results": results})
+
+
+async def api_photo_pick(request: web.Request) -> web.Response:
+    item, query = await item_for_photo(request)
+    body = await body_json(request)
+    cand = {"thumb": str(body.get("thumb") or ""), "page": str(body.get("page") or "")[:2000],
+            "source": str(body.get("source") or "")[:200]}
+    if not photos.allowed(cand["thumb"]):
+        raise Invalid("That picture isn't from the search results.")
+    async with request.app["photo_lock"]:
+        got = await photos.download(request.app["http"], cand["thumb"])
+        if not got:
+            raise Invalid("This picture couldn't be downloaded or is too small. Pick another one.")
+        doc = await save_found(request.app, item, query, cand, got, replace=True)
+    return web.json_response(doc, status=201)
+
+
 async def api_file(request: web.Request) -> web.StreamResponse:
     doc = await asyncio.to_thread(request.app["store"].get, "documents", record_id(request))
     if not doc or not doc["file"]:
@@ -463,6 +585,8 @@ async def on_startup(app: web.Application) -> None:
         app["ha"] = HomeAssistant(app["http"], app["store"], app["opts"])
         app["tasks"] += [asyncio.create_task(app["ha"].run()), asyncio.create_task(first_areas(app))]
     app["tasks"].append(asyncio.create_task(auto_tasks(app)))
+    app["photo_lock"], app["photo_wake"], app["photo_error"] = asyncio.Lock(), asyncio.Event(), None
+    app["tasks"].append(asyncio.create_task(photo_finder(app)))
 
 
 async def on_cleanup(app: web.Application) -> None:
@@ -493,6 +617,8 @@ def main() -> None:
     r.add_post("/api/tasks/{id}/done", api_done)
     r.add_post("/api/tasks/{id}/skip", api_skip)
     r.add_post("/api/areas/import", api_import_areas)
+    r.add_get("/api/items/{id}/photo/search", api_photo_search)
+    r.add_post("/api/items/{id}/photo", api_photo_pick)
     r.add_post("/api/projects/{id}/checklist", api_add_checklist)
     r.add_put("/api/checklist_template", api_checklist_template)
     r.add_post("/api/{kind}", api_create)
