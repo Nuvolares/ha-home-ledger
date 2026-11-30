@@ -1,0 +1,277 @@
+"""Home Ledger storage (SQLite): areas, items, maintenance, documents, contacts and projects."""
+import calendar
+import json
+import sqlite3
+import threading
+import time
+from datetime import date, timedelta
+from pathlib import Path
+
+# Field types: text, date (YYYY-MM-DD), num, int, bool, ref:<table>, or a list of allowed values.
+# A trailing "!" means required.
+UNITS = ["days", "weeks", "months", "years"]
+STATUSES = ["planned", "in_progress", "done"]
+DOC_KINDS = ["photo", "manual", "warranty", "receipt", "invoice", "inspection", "plan", "insurance", "other"]
+
+FIELDS: dict[str, dict] = {
+    "areas": {"name": "text!", "notes": "text"},
+    "items": {
+        "name": "text!", "category": "text", "area_id": "ref:areas", "make": "text", "model": "text",
+        "serial": "text", "purchased_on": "date", "installed_on": "date", "warranty_until": "date",
+        "price": "num", "vendor": "text", "contact_id": "ref:contacts", "notes": "text",
+    },
+    "tasks": {
+        "title": "text!", "item_id": "ref:items", "area_id": "ref:areas", "every": "int",
+        "unit": UNITS, "next_due": "date!", "contact_id": "ref:contacts", "notes": "text", "active": "bool",
+    },
+    "log": {
+        "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "done_on": "date!",
+        "notes": "text", "cost": "num", "contact_id": "ref:contacts", "done_by": "text",
+    },
+    "contacts": {
+        "name": "text!", "company": "text", "trade": "text", "phone": "text", "email": "text",
+        "website": "text", "address": "text", "notes": "text",
+    },
+    "projects": {
+        "title": "text!", "status": STATUSES, "area_id": "ref:areas", "item_id": "ref:items",
+        "contact_id": "ref:contacts", "started_on": "date", "finished_on": "date", "cost": "num",
+        "notes": "text",
+    },
+    "documents": {
+        "title": "text!", "kind": DOC_KINDS, "item_id": "ref:items", "project_id": "ref:projects",
+        "doc_date": "date", "notes": "text",
+    },
+}
+# Set by the server only, never from a request body.
+EXTRA_COLUMNS = {
+    "tasks": {"last_done": "TEXT", "notified_due": "TEXT"},
+    "documents": {"file": "TEXT", "original_name": "TEXT", "mime": "TEXT", "size": "INTEGER", "thumb": "TEXT"},
+}
+DEFAULTS = {"tasks": {"active": True, "every": 0, "unit": "months"}, "projects": {"status": "planned"},
+            "documents": {"kind": "other"}}
+SQL_TYPES = {"text": "TEXT", "date": "TEXT", "num": "REAL", "int": "INTEGER", "bool": "INTEGER"}
+
+
+class Invalid(ValueError):
+    """A request body that doesn't fit the fields; the message is shown to the user."""
+
+
+def add_interval(start: date, every: int, unit: str) -> date:
+    if unit == "days":
+        return start + timedelta(days=every)
+    if unit == "weeks":
+        return start + timedelta(weeks=every)
+    months = every * (12 if unit == "years" else 1)
+    y, m = divmod(start.month - 1 + months, 12)
+    year, month = start.year + y, m + 1
+    return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
+
+
+def parse_date(value, name: str) -> str | None:
+    if value in (None, ""):
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10]).isoformat()
+    except ValueError:
+        raise Invalid(f"{name}: not a date (expected YYYY-MM-DD)")
+
+
+def clean(kind: str, body: dict, partial: bool = False) -> dict:
+    """Only known fields, converted to their type. Missing required fields fail unless partial."""
+    if not isinstance(body, dict):
+        raise Invalid("expected an object")
+    out = {}
+    for name, ftype in FIELDS[kind].items():
+        if name not in body:
+            if partial:
+                continue
+            value = DEFAULTS.get(kind, {}).get(name)
+        else:
+            value = body[name]
+        required = isinstance(ftype, str) and ftype.endswith("!")
+        ftype = ftype.rstrip("!") if isinstance(ftype, str) else ftype
+        if isinstance(value, str):
+            value = value.strip()
+        if value in (None, ""):
+            if required:
+                raise Invalid(f"{name} is required")
+            out[name] = None
+            continue
+        if isinstance(ftype, list):
+            if value not in ftype:
+                raise Invalid(f"{name} must be one of {', '.join(ftype)}")
+        elif ftype == "date":
+            value = parse_date(value, name)
+        elif ftype in ("num", "int") or ftype.startswith("ref:"):
+            try:
+                value = float(value) if ftype == "num" else int(value)
+            except (TypeError, ValueError):
+                raise Invalid(f"{name} must be a number")
+            if ftype == "int" and value < 0:
+                raise Invalid(f"{name} can't be negative")
+        elif ftype == "bool":
+            value = 1 if value in (True, 1, "1", "true", "on") else 0
+        else:
+            value = str(value)[:20000]
+        out[name] = value
+    if kind == "tasks" and out.get("every") and not out.get("unit") and not partial:
+        out["unit"] = "months"
+    return out
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.db = sqlite3.connect(path, check_same_thread=False)
+        self.db.row_factory = sqlite3.Row
+        self.lock = threading.Lock()
+        with self.lock, self.db:
+            self.db.execute("PRAGMA journal_mode=WAL")
+            self.db.execute("PRAGMA foreign_keys=OFF")
+            self.db.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT)")
+            for kind, fields in FIELDS.items():
+                self.db.execute(f"CREATE TABLE IF NOT EXISTS {kind} "
+                                "(id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL, updated REAL)")
+                have = {r["name"] for r in self.db.execute(f"PRAGMA table_info({kind})")}
+                columns = {n: SQL_TYPES.get(t.rstrip("!"), "INTEGER" if t.startswith("ref:") else "TEXT")
+                           if isinstance(t, str) else "TEXT" for n, t in fields.items()}
+                columns.update(EXTRA_COLUMNS.get(kind, {}))
+                for name, sql_type in columns.items():
+                    if name not in have:  # also adds fields introduced by later versions
+                        self.db.execute(f"ALTER TABLE {kind} ADD COLUMN {name} {sql_type}")
+            self.db.execute("CREATE INDEX IF NOT EXISTS log_task ON log (task_id)")
+            self.db.execute("CREATE INDEX IF NOT EXISTS log_done ON log (done_on)")
+
+    # --- meta ----------------------------------------------------------------------
+
+    def get_meta(self, key: str) -> str | None:
+        with self.lock:
+            row = self.db.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else None
+
+    def set_meta(self, key: str, value: str | None) -> None:
+        with self.lock, self.db:
+            if value is None:
+                self.db.execute("DELETE FROM meta WHERE key=?", (key,))
+            else:
+                self.db.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, value))
+
+    # --- generic records ----------------------------------------------------------
+
+    def all(self, kind: str) -> list[dict]:
+        order = {"log": "done_on DESC, id DESC", "tasks": "next_due, id"}.get(kind, "id")
+        with self.lock:
+            return [dict(r) for r in self.db.execute(f"SELECT * FROM {kind} ORDER BY {order}")]
+
+    def get(self, kind: str, rid: int) -> dict | None:
+        with self.lock:
+            row = self.db.execute(f"SELECT * FROM {kind} WHERE id=?", (rid,)).fetchone()
+        return dict(row) if row else None
+
+    def _check_refs(self, values: dict) -> None:
+        for name, value in values.items():
+            if value is None or not name.endswith("_id"):
+                continue
+            table = {"area_id": "areas", "item_id": "items", "contact_id": "contacts",
+                     "project_id": "projects", "task_id": "tasks"}[name]
+            if not self.db.execute(f"SELECT 1 FROM {table} WHERE id=?", (value,)).fetchone():
+                raise Invalid(f"{name}: no such entry (it may have been deleted)")
+
+    def create(self, kind: str, values: dict, extra: dict | None = None) -> dict:
+        values = {**values, **(extra or {})}
+        now = time.time()
+        with self.lock, self.db:
+            self._check_refs(values)
+            cols = ["created", "updated", *values]
+            cur = self.db.execute(
+                f"INSERT INTO {kind} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                (now, now, *values.values()))
+            rid = cur.lastrowid
+        return self.get(kind, rid)
+
+    def update(self, kind: str, rid: int, values: dict, extra: dict | None = None) -> dict | None:
+        values = {**values, **(extra or {})}
+        if values:
+            with self.lock, self.db:
+                self._check_refs(values)
+                sets = ", ".join(f"{k}=?" for k in values)
+                self.db.execute(f"UPDATE {kind} SET {sets}, updated=? WHERE id=?",
+                                (*values.values(), time.time(), rid))
+        return self.get(kind, rid)
+
+    def delete(self, kind: str, rid: int) -> list[str]:
+        """Delete one record; links to it are cleared. Returns stored files that are no longer used."""
+        files: list[str] = []
+        with self.lock, self.db:
+            if kind == "items":
+                # Its maintenance goes with it; the history and documents stay, just unlinked.
+                self.db.execute("DELETE FROM tasks WHERE item_id=?", (rid,))
+            if kind == "documents":
+                row = self.db.execute("SELECT file, thumb FROM documents WHERE id=?", (rid,)).fetchone()
+                if row:
+                    files = [f for f in (row["file"], row["thumb"]) if f]
+            column = {"areas": "area_id", "items": "item_id", "contacts": "contact_id",
+                      "projects": "project_id", "tasks": "task_id"}.get(kind)
+            if column:
+                for table, fields in FIELDS.items():
+                    if column in fields:
+                        self.db.execute(f"UPDATE {table} SET {column}=NULL WHERE {column}=?", (rid,))
+            self.db.execute(f"DELETE FROM {kind} WHERE id=?", (rid,))
+        return files
+
+    # --- maintenance ----------------------------------------------------------------
+
+    def complete(self, task_id: int, done_on: str, notes: str | None, cost: float | None,
+                 contact_id: int | None, done_by: str | None) -> dict:
+        task = self.get("tasks", task_id)
+        if not task:
+            raise Invalid("no such task")
+        entry = self.create("log", {
+            "task_id": task_id, "title": task["title"], "item_id": task["item_id"], "done_on": done_on,
+            "notes": notes, "cost": cost, "contact_id": contact_id or task["contact_id"], "done_by": done_by,
+        })
+        changes: dict = {"last_done": max(done_on, task["last_done"] or "")}
+        if task["every"]:
+            if done_on >= (task["last_done"] or ""):  # logging an older visit doesn't move the date back
+                changes["next_due"] = add_interval(date.fromisoformat(done_on), task["every"],
+                                                   task["unit"] or "months").isoformat()
+        else:
+            changes["active"] = 0  # a one-off task is finished
+        self.update("tasks", task_id, {}, changes)
+        return entry
+
+    def skip(self, task_id: int) -> dict:
+        """Move a repeating task to its next date without logging it as done."""
+        task = self.get("tasks", task_id)
+        if not task:
+            raise Invalid("no such task")
+        if not task["every"]:
+            raise Invalid("only repeating tasks can be skipped")
+        due = add_interval(date.fromisoformat(task["next_due"]), task["every"], task["unit"] or "months")
+        return self.update("tasks", task_id, {}, {"next_due": due.isoformat()})
+
+    def summary(self, today: date, soon_days: int, warranty_days: int) -> dict:
+        """What's due, for the Home Assistant sensors and notifications."""
+        t, soon = today.isoformat(), (today + timedelta(days=soon_days)).isoformat()
+        warn = (today + timedelta(days=warranty_days)).isoformat()
+        items = {i["id"]: i for i in self.all("items")}
+        tasks = [x for x in self.all("tasks") if x["active"]]
+        out_task = lambda x: {"id": x["id"], "title": x["title"], "due": x["next_due"],
+                              "item": items.get(x["item_id"], {}).get("name")}
+        return {
+            "overdue": [out_task(x) for x in tasks if x["next_due"] < t],
+            "due_today": [out_task(x) for x in tasks if x["next_due"] == t],
+            "due_soon": [out_task(x) for x in tasks if t <= x["next_due"] <= soon],
+            "next": out_task(tasks[0]) if tasks else None,
+            "warranties": [{"id": i["id"], "name": i["name"], "until": i["warranty_until"]}
+                           for i in sorted(items.values(), key=lambda i: i["warranty_until"] or "")
+                           if i["warranty_until"] and t <= i["warranty_until"] <= warn],
+        }
+
+    # --- export ---------------------------------------------------------------------
+
+    def dump(self) -> dict:
+        return {kind: self.all(kind) for kind in FIELDS}
+
+
+def dumps(data) -> str:
+    return json.dumps(data, ensure_ascii=False, indent=1)

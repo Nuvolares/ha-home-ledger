@@ -1,0 +1,38 @@
+name: Home Ledger
+version: "0.1.0"
+slug: home_ledger
+description: >-
+  The owner's manual of your home: inventory, maintenance schedule, manuals,
+  warranties, receipts, contractors and projects. Everything stays on your
+  Home Assistant server.
+url: https://github.com/Nuvolares/ha-home-ledger
+arch:
+  - amd64
+  - aarch64
+init: false
+startup: application
+boot: auto
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:home-edit-outline
+panel_title: Home Ledger
+# Everyone in the household can open it and mark maintenance as done.
+panel_admin: false
+homeassistant_api: true
+options:
+  due_soon_days: 14
+  notify_time: "09:00"
+  persistent_notifications: true
+  notify_services: []
+  warranty_notice_days: 30
+  max_upload_mb: 50
+  log_level: info
+schema:
+  due_soon_days: int(1,365)
+  notify_time: 'match(^([01][0-9]|2[0-3]):[0-5][0-9]$)'
+  persistent_notifications: bool
+  notify_services:
+    - str
+  warranty_notice_days: int(0,365)
+  max_upload_mb: int(1,500)
+  log_level: list(debug|info|warning|error)

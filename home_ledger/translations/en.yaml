@@ -1,0 +1,34 @@
+configuration:
+  due_soon_days:
+    name: Due soon (days)
+    description: >-
+      Tasks due within this many days count as "due soon" in the app and in
+      the sensor.home_ledger_tasks_due_soon sensor.
+  notify_time:
+    name: Notification time
+    description: >-
+      When a task is due, the notification goes out at this time of day
+      (24-hour HH:MM, Home Assistant's time zone). Each task notifies once per
+      due date.
+  persistent_notifications:
+    name: Home Assistant notifications
+    description: >-
+      Show due tasks in Home Assistant's notification list. They are dismissed
+      when the task is marked done or skipped.
+  notify_services:
+    name: Also send to
+    description: >-
+      Notify services that get the same message, for example
+      notify.mobile_app_my_phone. Find yours under Developer tools > Actions,
+      searching for "notify.".
+  warranty_notice_days:
+    name: Warranty notice (days)
+    description: >-
+      Notify this many days before an item's warranty ends. 0 turns warranty
+      notifications off.
+  max_upload_mb:
+    name: Largest upload (MB)
+    description: Uploaded files can't be larger than this.
+  log_level:
+    name: Log level
+    description: How much detail the app writes to its log.

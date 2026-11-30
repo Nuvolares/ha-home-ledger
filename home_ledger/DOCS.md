@@ -1,0 +1,92 @@
+# Home Ledger
+
+Home Ledger is the owner's manual of your home, in Home Assistant's side
+panel. It keeps track of:
+
+- **Inventory**: appliances, systems and other things in your home, with make,
+  model, serial number, purchase and install dates, price, warranty, the room
+  they're in and who services them. Add a photo of the type plate and you
+  never have to crawl behind the fridge again.
+- **Maintenance**: tasks that repeat every few days, weeks, months or years
+  (or just once). Select **Done** to log the work, with the cost and who did
+  it. The next date is counted from the day it was done. **Skip once** moves
+  a task on by one interval without logging it.
+- **Documents**: manuals, warranties, receipts, invoices, inspection reports,
+  plans, insurance papers and photos. Link them to an item or a project.
+- **Projects**: renovations and repairs, with status, dates, contractor and
+  cost.
+- **Contacts**: the plumber, electrician, chimney sweep and everyone else who
+  works on your home, with everything they've done and what you paid them.
+
+Everything stays on your Home Assistant server. Nothing is sent anywhere else.
+
+## Getting started
+
+1. Start the app and open **Home Ledger** in the side panel.
+2. On the first start, your Home Assistant areas are taken over as rooms. To
+   add or rename rooms, or to take over areas added later, select the gear at
+   the top right.
+3. Add the things that need looking after first: heating, water heater, smoke
+   detectors, gutters, appliances. When you add an item, Home Ledger suggests
+   its usual maintenance. The first dates are counted from the install or
+   purchase date. On an item's page, **Suggest** shows the suggestions again.
+4. Upload the manual, receipt and warranty for each item, and a photo of the
+   item or its type plate. On a phone, uploading can take a picture directly.
+
+**Search** at the top looks through everything: names, models, serial
+numbers, notes, document titles and contacts.
+
+## Home Assistant sensors
+
+| Entity | State | Attributes |
+| --- | --- | --- |
+| `sensor.home_ledger_overdue_tasks` | Number of overdue tasks | `tasks`: title, item and due date of each |
+| `sensor.home_ledger_tasks_due_soon` | Number of tasks due within `due_soon_days` | `tasks`, `days` |
+| `sensor.home_ledger_next_task` | Date of the next open task | `title`, `item` |
+| `sensor.home_ledger_warranties_ending` | Number of warranties ending within `warranty_notice_days` | `items`: name and end date |
+
+Use them on a dashboard or in automations, for example to flash a light when
+something is overdue. They are updated right away when something changes in
+the app, and every minute, so they come back quickly after Home Assistant
+restarts. They aren't tied to a device and can't be renamed in the UI.
+
+## Notifications
+
+When a task is due, Home Ledger sends one notification at `notify_time`. It
+shows in Home Assistant's notification list, and on the phones you list
+under `notify_services`. A task notifies once per due date. Overdue tasks
+that were never announced, for example after the app was stopped, are
+announced at the next `notify_time`. Marking a task done or skipping it
+dismisses its notification. Warranties get one notice `warranty_notice_days`
+before they end.
+
+## Options
+
+- `due_soon_days`: tasks due within this many days count as "due soon".
+- `notify_time`: time of day for notifications (HH:MM, Home Assistant's time
+  zone).
+- `persistent_notifications`: show due tasks in Home Assistant's notification
+  list.
+- `notify_services`: notify services that get the same messages, such as
+  `notify.mobile_app_my_phone`.
+- `warranty_notice_days`: days before a warranty ends to notify (0 = off).
+- `max_upload_mb`: largest file that can be uploaded.
+- `log_level`: how much detail goes into the log.
+
+## Who can open it
+
+Every Home Assistant user sees Home Ledger in the side panel, so everyone in
+the household can look things up and mark maintenance as done. The history
+shows who logged each entry. To hide it from someone's sidebar, they can
+select their name at the bottom of the sidebar, then **Change the order and
+hide items from the sidebar**.
+
+## Your data
+
+Records are stored in a SQLite database and uploaded files in the app's own
+`/data` folder. Both are part of every Home Assistant backup that includes
+this app. Uploaded photos and PDFs can make those backups bigger.
+
+To get everything out, select the gear, then **Download export**. You get one
+zip file with all entries as JSON (`home-ledger.json`) and every uploaded
+document.
