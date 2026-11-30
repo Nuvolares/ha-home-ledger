@@ -135,6 +135,14 @@ jobs:
           curl -sf -X DELETE $B/api/log/$WORK > /dev/null
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); x=[x for x in d['documents'] if x['id']==$INV][0]; assert x['log_id'] is None and x['item_ids'] == [$U1,$U2], x"
           curl -sf -X DELETE $B/api/documents/$INV > /dev/null
+
+          # work done for a project: the project's actual cost; deleting the project keeps the work
+          PRJ=$(curl -sf -X POST -H "$J" -d '{"title":"New fence","cost":2000,"with_checklist":false}' $B/api/projects | python -c "$NEWID")
+          PW=$(curl -sf -X POST -H "$J" -d "{\"title\":\"Fence posts\",\"done_on\":\"2026-04-01\",\"cost\":450,\"project_id\":$PRJ}" $B/api/log | python -c "import json,sys; r=json.load(sys.stdin); assert r['project_id'] == $PRJ, r; print(r['id'])")
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "$J" -d '{"title":"x","done_on":"2026-04-01","project_id":99999}' $B/api/log)" = 400
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); s={p['title']: p['id'] for p in d['projects']}; w=[l for l in d['log'] if l['project_id']==s['Storm damage on the roof']]; assert len(w) == 1 and w[0]['cost'] == 860, w"
+          curl -sf -X DELETE $B/api/projects/$PRJ > /dev/null
+          curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); l=[x for x in d['log'] if x['id']==$PW][0]; assert l['project_id'] is None and l['cost'] == 450, l"
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); t=[x for x in d['tasks'] if x['id']==$FILT][0]; assert t['item_ids'] == [$U2] and t['item_id'] == $U2, t; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1,$U2], l; h=[x for x in d['tasks'] if x['title']=='Check hoses and connections for leaks'][0]; assert len(h['item_ids']) == 3, h"
           curl -sf -X DELETE $B/api/items/$U2 > /dev/null
           curl -sf $B/api/all | python -c "import json,sys; d=json.load(sys.stdin); assert not [x for x in d['tasks'] if x['id']==$FILT or x['title']=='Old style']; l=[x for x in d['log'] if x['task_id']==$FILT][0]; assert l['item_ids'] == [$U1], l"

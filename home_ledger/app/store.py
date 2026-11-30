@@ -60,6 +60,7 @@ FIELDS: dict[str, dict] = {
     "log": {
         "task_id": "ref:tasks", "title": "text!", "item_id": "ref:items", "item_ids": "refs:items", "done_on": "date!",
         "notes": "text", "cost": "num", "contact_id": "ref:contacts", "done_by": "text",
+        "project_id": "ref:projects",  # work done as part of a project: its costs are the project's actual costs
     },
     "contacts": {
         "name": "text!", "company": "text", "trade": "text", "phone": "text", "email": "text",

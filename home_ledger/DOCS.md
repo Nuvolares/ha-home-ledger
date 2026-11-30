@@ -38,11 +38,15 @@ numbers, notes, document titles and contacts.
 
 ## What you spent
 
-The overview shows what you spent this year: the cost of work done this
-year plus projects marked done this year (counted on the day they finished,
-or started if no end date is set). Select the figure, or the amount on
-**Recently done**, to see every entry it adds up. Projects in progress are
-not counted until you mark them done. **Recently done** lists work done and
+A project has a **Budget**. Log the work done for it, with its invoices,
+with **Log work** on the project page (or pick the project on any work
+entry): those costs add up to the project's **actual cost**, shown next to
+the budget with what is left or how far over it is.
+
+The overview shows what you spent this year: the cost of all work done
+this year, including work on projects. A finished project with no work
+linked to it counts its budget instead, on the day it finished. Select the
+figure, or the amount on **Recently done**, to see every entry it adds up. **Recently done** lists work done and
 finished projects together.
 
 ## Maintenance by category

@@ -91,17 +91,19 @@ def seed(store: Store) -> None:
         store.create("log", {"task_id": t, "title": title, "item_id": it, "done_on": d(days), "notes": None,
                              "cost": cost, "contact_id": who, "done_by": "Demo"})
 
+    proj = {}
     for p in [
         {"title": "Replace bathroom tiles", "status": "planned", "area_id": None, "cost": 3500,
          "notes": "Get two quotes first."},
         {"title": "Storm damage on the roof", "status": "done", "area_id": area["Roof & outside"], "item_id": roof,
-         "contact_id": contact["Roofer"], "started_on": d(-240), "finished_on": d(-232), "cost": 860,
-         "notes": "Six tiles replaced; insurance paid 600."},
+         "contact_id": contact["Roofer"], "started_on": d(-240), "finished_on": d(-232),
+         "notes": "Six tiles replaced; insurance paid 600.", "cost": 900},
         {"title": "Wallbox in the garage", "status": "in_progress", "area_id": area["Garage"],
          "contact_id": contact["Electrician"], "started_on": d(-10), "cost": 1450},
     ]:
         pid = store.create("projects", {**dict.fromkeys(["area_id", "item_id", "contact_id", "started_on",
                                                          "finished_on", "cost", "notes"]), **p})["id"]
+        proj[p["title"]] = pid
         store.add_checklist(pid, DEFAULT_CHECKLIST)
         steps = [s for s in store.all("checklist") if s["project_id"] == pid]
         # How far along each project is: steps ticked off, and steps it didn't need.
@@ -113,4 +115,12 @@ def seed(store: Store) -> None:
             status = "not_needed" if s["title"] in not_needed else "done" if i < done else "open"
             if status != "open":
                 store.update("checklist", s["id"], {"status": status, "done_on": d(-30 + i)})
+    # Work done on projects: their actual costs, next to the budget.
+    for days, title, project, cost, who in [
+        (-233, "Six roof tiles replaced", "Storm damage on the roof", 860.0, contact["Roofer"]),
+        (-8, "Wallbox delivered", "Wallbox in the garage", 699.0, None),
+        (-3, "Cable run to the garage", "Wallbox in the garage", 520.0, contact["Electrician"]),
+    ]:
+        store.create("log", {"task_id": None, "title": title, "item_id": None, "done_on": d(days), "notes": None,
+                             "cost": cost, "contact_id": who, "done_by": "Demo", "project_id": proj[project]})
     store.set_meta("demo_seeded", "1")

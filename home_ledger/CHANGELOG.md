@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.10.0
+
+- A project's **Cost** is now its **Budget**. Link work done to a project
+  (the new **Project** field on work done, or **Log work** on the project) and
+  its costs add up to the project's **actual cost**, shown next to the budget
+  with what's left or how far over it is.
+- Project work counts in the spending totals when it is done. A finished
+  project with no work linked still counts its budget, as before.
+
 ## 0.9.0
 
 - **Where the money went**: select the "spent" figure on the overview (or the

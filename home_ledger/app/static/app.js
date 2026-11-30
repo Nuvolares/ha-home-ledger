@@ -256,7 +256,7 @@
   }
 
   function logRow(l, showItem = true) {
-    const meta = join([fmtD(l.done_on), showItem && itemNames(l), nameOf("contacts", l.contact_id), l.done_by && `logged by ${l.done_by}`]);
+    const meta = join([fmtD(l.done_on), showItem && itemNames(l), l.project_id && `project: ${nameOf("projects", l.project_id)}`, nameOf("contacts", l.contact_id), l.done_by && `logged by ${l.done_by}`]);
     const docs = D.documents.filter((d) => d.log_id === l.id);
     return `<li class="row"><span class="dot ok"></span><div class="main" data-act="edit" data-kind="log" data-id="${l.id}">
       <div class="title">${esc(l.title)}</div><div class="meta">${esc(meta)}</div>${l.notes ? `<div class="meta">${esc(l.notes)}</div>` : ""}
@@ -290,13 +290,25 @@
   // When a finished project counts as spent: the day it finished, else the day it started.
   const projectDate = (p) => p.finished_on || p.started_on || "";
 
-  // What the "spent" total is made of: work with a cost in that year, and projects finished in it.
-  // Projects still in progress count once they are marked done.
+  const hasCost = (c) => c !== null && c !== undefined && c !== "";
+
+  // A project's cost field is its budget; its actual cost is the work done linked to it. A finished
+  // project with no costs logged counts its budget as what it cost (as before work could be linked).
+  function projectCost(p) {
+    const work = D.log.filter((l) => l.project_id === p.id);
+    const logged = work.some((l) => hasCost(l.cost));
+    const fromBudget = !logged && p.status === "done" && hasCost(p.cost);
+    return { work, logged, fromBudget, budget: hasCost(p.cost) ? Number(p.cost) : null,
+      actual: fromBudget ? Number(p.cost) : sum(work.map((l) => l.cost)) };
+  }
+
+  // What the "spent" total is made of: work with a cost in that year (also work on projects), and
+  // finished projects without logged costs, at their budget.
   function spending(year) {
-    const has = (c) => c !== null && c !== undefined && Number(c) !== 0;
+    const has = (c) => hasCost(c) && Number(c) !== 0;
     return [
       ...D.log.filter((l) => l.done_on.startsWith(year) && has(l.cost)).map((l) => ({ date: l.done_on, title: l.title, cost: Number(l.cost), log: l })),
-      ...D.projects.filter((p) => p.status === "done" && projectDate(p).startsWith(year) && has(p.cost))
+      ...D.projects.filter((p) => projectDate(p).startsWith(year) && projectCost(p).fromBudget && has(p.cost))
         .map((p) => ({ date: projectDate(p), title: p.title, cost: Number(p.cost), project: p })),
     ].sort((a, b) => b.date.localeCompare(a.date));
   }
@@ -304,18 +316,27 @@
   function doneProjectRow(p) {
     return `<li class="row"><span class="dot ok"></span><div class="main" data-go="projects/${p.id}"><div class="title">${esc(p.title)}</div>
       <div class="meta">${esc(join(["Project finished", fmtD(projectDate(p)), nameOf("contacts", p.contact_id)]))}</div></div>
-      <div class="end">${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+      <div class="end">${costBadge(p)}</div></li>`;
+  }
+
+  // "€1,200 of €3,500" once work is logged, else the budget.
+  function costBadge(p) {
+    const c = projectCost(p);
+    if (c.logged) {
+      const over = c.budget !== null && c.actual > c.budget;
+      return `<span class="badge ${over ? "bad" : ""}" title="Actual cost${c.budget !== null ? " of the budget" : ""}">${esc(money(c.actual))}${c.budget !== null ? ` of ${esc(money(c.budget))}` : ""}</span>`;
+    }
+    return c.budget !== null ? `<span class="badge" title="${c.fromBudget ? "Budget, counted as the cost: no costs logged" : "Budget"}">${c.fromBudget ? "" : "budget "}${esc(money(c.budget))}</span>` : "";
   }
 
   function openSpent(year) {
     const rows = spending(year);
     const work = rows.filter((x) => x.log), projects = rows.filter((x) => x.project);
     const total = (xs) => money(sum(xs.map((x) => x.cost)));
-    const open = D.projects.filter((p) => p.status === "in_progress" && p.cost);
     openDialog({ title: `Spent in ${year}: ${total(rows)}`,
       body: (work.length ? `<h3 class="section-title">Work done · ${esc(total(work))}</h3>${list(work.map((x) => logRow(x.log)))}` : "")
-        + (projects.length ? `<h3 class="section-title">Finished projects · ${esc(total(projects))}</h3>${list(projects.map((x) => doneProjectRow(x.project)))}` : "")
-        + (open.length ? `<p class="hint">Not counted yet: ${esc(plural(open.length, "project"))} in progress (${esc(money(sum(open.map((p) => p.cost))))}). They count once marked done.</p>` : ""),
+        + (projects.length ? `<h3 class="section-title">Finished projects without logged costs · ${esc(total(projects))}</h3>${list(projects.map((x) => doneProjectRow(x.project)))}
+          <p class="hint">These count their budget. Link work done to a project to count what it really cost instead.</p>` : ""),
       buttons: ["spacer", { label: "Close" }] });
   }
 
@@ -325,7 +346,7 @@
     const pr = progress(p.id);
     return `<li class="row"><span class="dot ${cls}"></span><div class="main" data-go="projects/${p.id}"><div class="title">${esc(p.title)}</div>
       <div class="meta">${esc(join([STATUS_LABEL[p.status], nameOf("areas", p.area_id), nameOf("items", p.item_id), nameOf("contacts", p.contact_id), dates]))}</div></div>
-      <div class="end">${pr.all ? `<span class="badge ${pr.open ? "" : "ok"}" title="Checklist: ${pr.done} done, ${pr.open} to go${pr.nn ? `, ${pr.nn} not required` : ""}">${pr.done}/${pr.total}</span>` : ""}${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+      <div class="end">${pr.all ? `<span class="badge ${pr.open ? "" : "ok"}" title="Checklist: ${pr.done} done, ${pr.open} to go${pr.nn ? `, ${pr.nn} not required` : ""}">${pr.done}/${pr.total}</span>` : ""}${costBadge(p)}</div></li>`;
   }
 
   // The kind of document a step usually produces, picked when attaching a file to it.
@@ -516,8 +537,8 @@
         .sort((a, b) => (b.finished_on || b.started_on || "").localeCompare(a.finished_on || a.started_on || "") || b.id - a.id)]).filter(([, ps]) => ps.length);
       return `<div class="toolbar"><h2>Projects</h2>${btn("Add project", "new", { kind: "projects" }, "primary")}</div>
         <section class="card">${groups.length ? groups.map(([s, ps]) => {
-          const total = sum(ps.map((p) => p.cost));
-          return `<h3 class="section-title">${esc(STATUS_LABEL[s])}${total ? ` · ${esc(money(total))}` : ""}</h3>${list(ps.map(projectRow))}`;
+          const total = sum(ps.map((p) => projectCost(p).actual));
+          return `<h3 class="section-title">${esc(STATUS_LABEL[s])}${total ? ` · ${esc(money(total))} spent` : ""}</h3>${list(ps.map(projectRow))}`;
         }).join("") : empty("Renovations, repairs and improvements: what was done, by whom, and what it cost.")}</section>`;
     },
 
@@ -543,7 +564,8 @@
       const photo = itemPhoto(i);
       const projects = D.projects.filter((p) => p.item_id === id);
       const spent = sum(log.map((l) => l.cost / itemsOf(l).length)) // a shared job is split between its items
-        + sum(projects.map((p) => p.cost));
+        // Projects add their work not already in this item's history, or their budget if none was logged.
+        + sum(projects.map((p) => { const c = projectCost(p); return c.fromBudget ? c.actual : sum(c.work.filter((l) => !log.includes(l)).map((l) => l.cost)); }));
       const head = detailHead("items", i.name, esc(join([i.category, nameOf("areas", i.area_id)])),
         btn("Edit", "edit", { kind: "items", id }) + btn("Delete", "del", { kind: "items", id }, "danger"));
       const details = facts([
@@ -573,6 +595,7 @@
       if (!p) return null;
       const docs = D.documents.filter((d) => d.project_id === id);
       const steps = D.checklist.filter((s) => s.project_id === id);
+      const c = projectCost(p);
       const pr = progress(id);
       // Steps marked "Not required" stay out of the way unless asked for.
       const shown = S.showNN ? steps : steps.filter((s) => s.status !== "not_needed");
@@ -588,8 +611,14 @@
       return `${head}<div class="cols">
         ${card("Checklist", checklist, btn("Add step", "new", { kind: "checklist", project: id }, "small"), steps.length ? `${pr.done}/${pr.total}` : null, "span-all")}
         ${card("Details", (facts([["Status", esc(STATUS_LABEL[p.status])], ["Room", esc(nameOf("areas", p.area_id))], ["Item", link("items", p.item_id)],
-          ["Contractor", link("contacts", p.contact_id)], ["Started", esc(fmtD(p.started_on))], ["Finished", esc(fmtD(p.finished_on))], ["Cost", esc(money(p.cost))]]) || "")
+          ["Contractor", link("contacts", p.contact_id)], ["Started", esc(fmtD(p.started_on))], ["Finished", esc(fmtD(p.finished_on))],
+          ["Budget", c.budget !== null ? esc(money(c.budget)) : ""],
+          ["Actual cost", c.logged ? esc(money(c.actual)) : c.fromBudget ? `${esc(money(c.actual))} <span class="muted">(the budget; no costs logged)</span>` : ""],
+          [c.budget !== null && c.actual > c.budget ? "Over budget" : "Left", c.logged && c.budget !== null
+            ? `<span class="${c.actual > c.budget ? "bad-text" : ""}">${esc(money(Math.abs(c.budget - c.actual)))}</span>` : ""]]) || "")
           + (p.notes ? `<p class="notes">${esc(p.notes)}</p>` : ""))}
+        ${card("Work done", c.work.length ? list(c.work.map((l) => logRow(l))) : empty("Log the work and invoices for this project here; their costs add up to its actual cost."),
+          btn("Log work", "new", { kind: "log", project: id }, "small"), c.work.length ? money(c.actual) : null)}
         ${card("Documents", docs.length ? list(docs.map(docRow)) : empty("Permits, quotes, contracts, invoices, plans and before-and-after photos."), btn("Upload", "new", { kind: "documents", project: id }, "small"), docs.length || null)}
         </div>`;
     },
@@ -602,7 +631,8 @@
       const plans = D.plans.filter((p) => p.contact_id === id).sort((a, b) => b.active - a.active || byName(a, b));
       const log = D.log.filter((l) => l.contact_id === id);
       const projects = D.projects.filter((p) => p.contact_id === id);
-      const spent = sum(log.map((l) => l.cost)) + sum(projects.map((p) => p.cost));
+      const spent = sum(log.map((l) => l.cost))
+        + sum(projects.map((p) => { const c = projectCost(p); return c.fromBudget ? c.actual : sum(c.work.filter((l) => !log.includes(l)).map((l) => l.cost)); }));
       const web = c.website && /^https?:\/\//i.test(c.website) ? c.website : c.website ? `https://${c.website}` : "";
       const head = detailHead("contacts", c.name, esc(join([c.company, c.trade])),
         btn("Edit", "edit", { kind: "contacts", id }) + btn("Delete", "del", { kind: "contacts", id }, "danger"));
@@ -733,6 +763,7 @@
       F("notes", "Notes", "textarea", { wide: 1 }),
       F("active", "Active (clear to pause this task)", "bool", { editOnly: 1 })],
     log: [F("title", "What was done", "text", { req: 1, wide: 1 }), F("done_on", "Date", "date", { req: 1 }), F("cost", "Cost", "num"),
+      F("project_id", "Project", "ref:projects"),
       F("contact_id", "Done by (contact)", "ref:contacts"), F("item_ids", "Items", "refs:items", { wide: 1 }), F("done_by", "Logged by", "text", { editOnly: 1, wide: 1 }),
       F("notes", "Notes", "textarea", { wide: 1 }), F("invoice", "Invoice or receipt", "attach", { wide: 1 })],
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
@@ -741,7 +772,7 @@
       F("contact_id", "Company", "ref:contacts", { wide: 1 }),
       F("season_from", "Runs from", "month"), F("season_to", "Until", "month"),
       F("notes", "Notes", "textarea", { wide: 1 }), F("active", "Active (clear when the plan ends)", "bool", { editOnly: 1 })],
-    projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("with_checklist", "Start with the standard checklist (permits, quotes, inspections and more)", "bool", { newOnly: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Cost", "num"),
+    projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("with_checklist", "Start with the standard checklist (permits, quotes, inspections and more)", "bool", { newOnly: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Budget", "num"),
       F("area_id", "Room", "ref:areas"), F("item_id", "Item", "ref:items"), F("started_on", "Started", "date"), F("finished_on", "Finished", "date"),
       F("contact_id", "Contractor", "ref:contacts", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
     checklist: [F("title", "Step", "text", { req: 1, wide: 1 }), F("status", "Status", "select", { opts: STEP_LABEL }), F("done_on", "Done on", "date"),
@@ -870,6 +901,8 @@
     if (d.kind === "plans") rec.active = true;
     if (d.kind === "tasks") Object.assign(rec, { every: 1, unit: "years", next_due: D.today });
     if (d.kind === "log") rec.done_on = D.today;
+    const proj = d.kind === "log" && d.project ? ix.projects.get(Number(d.project)) : null;
+    if (proj) Object.assign(rec, { item_ids: proj.item_id ? [proj.item_id] : [], contact_id: proj.contact_id, area_id: proj.area_id });
     if (d.kind === "projects") Object.assign(rec, { status: "planned", with_checklist: D.checklist_template.length > 0 });
     if (d.kind === "checklist") rec.status = "open";
     if (d.kind === "documents") {
@@ -887,7 +920,7 @@
     if (kind === "documents") return `Delete ${name}? The stored file is removed for good.`;
     if (kind === "tasks") return `Delete the task "${name}"? Work already logged for it stays in the history.`;
     if (kind === "areas") return `Delete the room ${name}? Items in it stay, without a room.`;
-    if (kind === "projects") return `Delete the project ${name} and its checklist? Its documents stay, without the link.`;
+    if (kind === "projects") return `Delete the project ${name} and its checklist? Its documents and work done stay, without the link.`;
     if (kind === "plans") return `Delete the plan ${name}? Its tasks stay; you then mark them done yourself.`;
     if (kind === "checklist") return `Delete the step "${name}"? Files attached to it stay with the project.`;
     return `Delete ${name}?`;
