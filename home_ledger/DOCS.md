@@ -89,8 +89,11 @@ average and the total.
 ### Subscriptions and service plans
 
 A plan is something a company does for you on a schedule, such as lawn care
-or a boiler service contract. Add it on the company's contact page under
-**Subscriptions and service plans**, and optionally give it a season:
+or a boiler service contract. Add it on the overview under **Subscriptions
+and services**, or on the company's contact page. If the company isn't in
+your contacts yet, pick **+ New company…** under **Company** and type its
+name (phone and email are optional): it is saved to your contacts with the
+plan. Optionally give the plan a season:
 **Runs from** April **Until** October. Leave both on **All year** for plans
 that run all year; a season may also cross the new year (November to
 February for snow clearing).
@@ -106,6 +109,10 @@ If you put a task that is already overdue on a plan, the missed dates in the
 season are logged straight away. You can still mark it done yourself, for
 example when the visit came early. When a plan ends, clear **Active** on it:
 its tasks are then yours to mark done again. Deleting a plan does the same.
+
+The overview lists every active plan with its company, season, tasks and what
+it has cost this year (the work logged for its tasks). Ended plans stay on
+their company's contact page.
 
 Contacts with a company are listed by the company name, with the person in
 brackets.

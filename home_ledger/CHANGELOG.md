@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.12.0
+
+- **Subscriptions and services** on the overview: every active plan with its
+  company, season, tasks and what it has cost this year, and **Add** to
+  create one.
+- A plan's **Company** can be a new one: pick **+ New company…** and type
+  its name; it is saved to your contacts with the plan.
+
 ## 0.11.0
 
 - **Photos found online**: with a Brave Search API key in the app's options

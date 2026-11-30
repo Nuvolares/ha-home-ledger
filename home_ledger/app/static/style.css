@@ -480,3 +480,9 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 .found-grid button:disabled { cursor: wait; opacity: 0.5; }
 .found-grid button.busy { opacity: 1; outline: 2px solid var(--accent); }
 .found-grid img { width: 100%; height: 100%; object-fit: contain; display: block; background: #fff; }
+
+/* a company added from the plan form */
+.new-contact { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.new-contact[hidden] { display: none; }
+.new-contact .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+@media (max-width: 480px) { .new-contact .pair { grid-template-columns: 1fr; } }

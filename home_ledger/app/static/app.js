@@ -210,10 +210,14 @@
     return { times, paid: paid.length, total, last: paid[0] || null, avg: paid.length ? total / paid.length : 0 };
   }
 
-  function planRow(p) {
+  // withCompany: on the overview; a contact's own page leaves it out.
+  function planRow(p, withCompany) {
     const tasks = D.tasks.filter((t) => t.plan_id === p.id && t.active);
+    // What it cost this year: the work logged for its tasks (done automatically or by hand).
+    const ids = new Set(D.tasks.filter((t) => t.plan_id === p.id).map((t) => t.id));
+    const cost = sum(D.log.filter((l) => ids.has(l.task_id) && l.done_on.startsWith(D.today.slice(0, 4))).map((l) => l.cost));
     return `<li class="row"><span class="dot ${p.active ? "ok" : ""}"></span><div class="main" data-act="edit" data-kind="plans" data-id="${p.id}">
-      <div class="title">${esc(p.name)}</div><div class="meta">${esc(join([seasonText(p), p.active ? plural(tasks.length, "task") : "ended", p.notes]))}</div>
+      <div class="title">${esc(p.name)}</div><div class="meta">${esc(join([withCompany && nameOf("contacts", p.contact_id), seasonText(p), p.active ? plural(tasks.length, "task") : "ended", cost ? `${money(cost)} this year` : "", p.notes]))}</div>
       ${tasks.length ? `<div class="meta">${esc(tasks.map((t) => t.title).join(", "))}</div>` : ""}</div></li>`;
   }
 
@@ -431,6 +435,7 @@
       const running = D.projects.filter((p) => p.status === "in_progress");
       // Work done only: a project shows through the work linked to it.
       const recent = D.log.slice(0, 6);
+      const plans = D.plans.filter((p) => p.active).sort(byName);
 
       if (!D.items.length && !D.tasks.length && !D.documents.length) {
         return `<section class="card" style="max-width:640px"><h3>Welcome to Home Ledger</h3>
@@ -456,6 +461,8 @@
         ${ending.length ? card("Warranties ending", list(ending.map((i) => `<li class="row"><span class="dot warn"></span><div class="main" data-go="items/${i.id}"><div class="title">${esc(i.name)}</div><div class="meta">${esc(join([i.make, i.model]))}</div></div><div class="end"><span class="badge warn">${esc(fmtD(i.warranty_until))}</span></div></li>`))) : ""}
         ${card("Recently done", recent.length ? list(recent.map((l) => logRow(l))) : empty("Nothing logged yet. Select Done on a task, or log work that was done."),
           (spent ? btn(`${money(spent)} in ${year}`, "spent", {}, "small ghost") : "") + btn("Log work", "new", { kind: "log" }, "small"))}
+        ${card("Subscriptions and services", plans.length ? list(plans.map((p) => planRow(p, true))) : empty("Lawn care, a boiler service contract, pest control: a company that looks after something for you. Tasks on a plan are logged as done by themselves."),
+          btn("Add", "new", { kind: "plans" }, "small"), plans.length || null)}
         ${running.length ? card("Projects in progress", list(running.map(projectRow))) : ""}
         </div>`;
     },
@@ -645,7 +652,7 @@
           ["Address", c.address && `<span style="white-space:pre-wrap">${esc(c.address)}</span>`], ["Paid in total", spent ? esc(money(spent)) : ""]]) || "")
           + (c.notes ? `<p class="notes">${esc(c.notes)}</p>` : ""))}
         ${items.length ? card("Looks after", `<div class="grid">${items.map(itemCard).join("")}</div>`) : ""}
-        ${card("Subscriptions and service plans", plans.length ? list(plans.map(planRow)) : empty("A plan this company runs for you, such as lawn care from April to October. Tasks on it are logged as done by themselves."),
+        ${card("Subscriptions and service plans", plans.length ? list(plans.map((p) => planRow(p))) : empty("A plan this company runs for you, such as lawn care from April to October. Tasks on it are logged as done by themselves."),
           btn("Add plan", "new", { kind: "plans", contact: id }, "small"), plans.length || null)}
         ${tasks.length ? card("Maintenance", list(tasks.map((t) => taskRow(t)))) : ""}
         ${card("Work done", log.length ? list(log.map((l) => logRow(l))) : empty("Nothing logged for this contact yet."), "", log.length || null)}
@@ -720,6 +727,12 @@
   $("#dialog-body").addEventListener("change", (e) => {
     const el = e.target;
     const body = $("#dialog-body");
+    if (el.dataset.newContact !== undefined) {
+      const box = body.querySelector(".new-contact");
+      box.hidden = el.value !== "new";
+      if (!box.hidden) box.querySelector("input").focus();
+      return;
+    }
     if (el.name === "plan_id") {
       // The plan's company does the work.
       const p = ix.plans.get(Number(el.value));
@@ -770,7 +783,7 @@
     contacts: [F("name", "Name", "text", { req: 1 }), F("company", "Company"), F("trade", "Trade", "list", { list: TRADES }), F("phone", "Phone", "tel"),
       F("email", "Email", "email"), F("website", "Website", "url"), F("address", "Address", "textarea", { wide: 1 }), F("notes", "Notes", "textarea", { wide: 1 })],
     plans: [F("name", "Plan", "text", { req: 1, wide: 1, ph: "e.g. Lawn care, Boiler service contract" }),
-      F("contact_id", "Company", "ref:contacts", { wide: 1 }),
+      F("contact_id", "Company", "ref:contacts", { wide: 1, newContact: 1 }),
       F("season_from", "Runs from", "month"), F("season_to", "Until", "month"),
       F("notes", "Notes", "textarea", { wide: 1 }), F("active", "Active (clear when the plan ends)", "bool", { editOnly: 1 })],
     projects: [F("title", "Project", "text", { req: 1, wide: 1 }), F("with_checklist", "Start with the standard checklist (permits, quotes, inspections and more)", "bool", { newOnly: 1 }), F("status", "Status", "select", { opts: STATUS_LABEL }), F("cost", "Budget", "num"),
@@ -819,8 +832,17 @@
       // Contacts by company first: "Jensen Heating (Mara Jensen)".
       const label = (r) => (kind === "contacts" ? (r.company ? (r.name && r.name !== r.company ? `${r.company} (${r.name})` : r.company) : r.name) : r.name || r.title);
       const recs = [...D[kind]].sort((a, b) => String(label(a)).localeCompare(String(label(b)), undefined, { sensitivity: "base" }));
-      input = `<select id="${id}" name="${f.k}"><option value="">None</option>${recs.map((r) =>
-        `<option value="${r.id}"${r.id === v ? " selected" : ""}>${esc(label(r))}</option>`).join("")}</select>`;
+      // newContact: the company can be added right here; it is saved as a contact first.
+      const startNew = f.newContact && !recs.length;
+      input = `<select id="${id}" name="${f.k}"${f.newContact ? " data-new-contact" : ""}><option value="">None</option>${recs.map((r) =>
+        `<option value="${r.id}"${r.id === v ? " selected" : ""}>${esc(label(r))}</option>`).join("")}${f.newContact ? `<option value="new"${startNew ? " selected" : ""}>+ New company…</option>` : ""}</select>`;
+      if (f.newContact) {
+        input += `<div class="new-contact"${startNew ? "" : " hidden"}>
+          <input name="new_company" type="text" placeholder="Company name" aria-label="New company name">
+          <div class="pair"><input name="new_phone" type="tel" placeholder="Phone (optional)" aria-label="Phone">
+          <input name="new_email" type="email" placeholder="Email (optional)" aria-label="Email"></div>
+          <p class="hint">Saved to your contacts with this plan.</p></div>`;
+      }
     } else if (f.t === "month") {
       input = `<select id="${id}" name="${f.k}"><option value="">All year</option>${MONTHS.map((m, i) => `<option value="${i + 1}"${i + 1 === v ? " selected" : ""}>${m}</option>`).join("")}</select>`;
     } else if (f.t === "plan") {
@@ -885,6 +907,12 @@
       const s = el.value.trim();
       if (f.req && !s) throw new Error(`${f.l} is required.`);
       if (f.t === "num" && s && !Number.isFinite(Number(s))) throw new Error(`${f.l} must be a number.`);
+      if (f.newContact && s === "new") {
+        const company = form.elements.new_company.value.trim();
+        if (!company) throw new Error("Fill in the new company's name.");
+        out[f.k] = { name: company, company, phone: form.elements.new_phone.value.trim() || null, email: form.elements.new_email.value.trim() || null };
+        continue;
+      }
       out[f.k] = s === "" ? null : f.t === "num" || f.t === "hidden" || f.t === "step" || f.t === "plan" || f.t === "month" || f.t.startsWith("ref:") ? Number(s) : s;
     }
     return out;
@@ -943,6 +971,7 @@
     const r = rec || defaults;
     const fields = FORMS[kind];
     const buttons = [];
+    let madeContact = null; // a company added from this form
     if (!isNew) {
       buttons.push({ label: "Delete", cls: "danger", run: async () => !(await deleteRecord(kind, rec)) });
       if (kind === "tasks" && rec.active && rec.every) {
@@ -979,6 +1008,13 @@
         } else {
           const photo = kind === "items" && checkPhoto(form.elements.photo.files[0]);
           if (kind === "log") checkFile(form.elements.invoice.files[0]);
+          if (values.contact_id && typeof values.contact_id === "object") {
+            // A new company typed into the form: saved as a contact first (once, even if saving fails below).
+            const key = JSON.stringify(values.contact_id);
+            if (!madeContact || madeContact.key !== key) madeContact = { key, id: (await api("POST", "api/contacts", values.contact_id)).id };
+            values.contact_id = madeContact.id;
+            note = `${isNew ? "Added" : "Saved"}. ${JSON.parse(key).company} is now in your contacts.`;
+          }
           saved = isNew ? await api("POST", `api/${kind}`, values) : await api("PUT", `api/${kind}/${rec.id}`, values);
           // The item is saved either way; a photo that fails to upload is only reported.
           if (photo) [saved, note] = await setItemPhoto(saved, photo).catch((err) => [saved, `Saved, but not the photo: ${err.message}`]);
