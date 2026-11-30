@@ -36,6 +36,15 @@ Everything stays on your Home Assistant server. Nothing is sent anywhere else.
 **Search** at the top looks through everything: names, models, serial
 numbers, notes, document titles and contacts.
 
+## What you spent
+
+The overview shows what you spent this year: the cost of work done this
+year plus projects marked done this year (counted on the day they finished,
+or started if no end date is set). Select the figure, or the amount on
+**Recently done**, to see every entry it adds up. Projects in progress are
+not counted until you mark them done. **Recently done** lists work done and
+finished projects together.
+
 ## Maintenance by category
 
 Under **Maintenance**, Upcoming and History are grouped by the category of

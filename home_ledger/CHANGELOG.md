@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.0
+
+- **Where the money went**: select the "spent" figure on the overview (or the
+  amount on Recently done) to see every cost it adds up: work done and
+  finished projects.
+- Finished projects show in **Recently done** next to work done.
+- Only finished projects count as spent, in the year they finished.
+  Projects in progress are listed as not counted yet.
+
 ## 0.8.0
 
 - **Maintenance by category**: Upcoming and History are grouped into folds by

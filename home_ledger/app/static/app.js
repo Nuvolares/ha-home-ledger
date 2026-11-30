@@ -287,6 +287,38 @@
     return { all: steps.length, total, done, nn, open: total - done };
   }
 
+  // When a finished project counts as spent: the day it finished, else the day it started.
+  const projectDate = (p) => p.finished_on || p.started_on || "";
+
+  // What the "spent" total is made of: work with a cost in that year, and projects finished in it.
+  // Projects still in progress count once they are marked done.
+  function spending(year) {
+    const has = (c) => c !== null && c !== undefined && Number(c) !== 0;
+    return [
+      ...D.log.filter((l) => l.done_on.startsWith(year) && has(l.cost)).map((l) => ({ date: l.done_on, title: l.title, cost: Number(l.cost), log: l })),
+      ...D.projects.filter((p) => p.status === "done" && projectDate(p).startsWith(year) && has(p.cost))
+        .map((p) => ({ date: projectDate(p), title: p.title, cost: Number(p.cost), project: p })),
+    ].sort((a, b) => b.date.localeCompare(a.date));
+  }
+
+  function doneProjectRow(p) {
+    return `<li class="row"><span class="dot ok"></span><div class="main" data-go="projects/${p.id}"><div class="title">${esc(p.title)}</div>
+      <div class="meta">${esc(join(["Project finished", fmtD(projectDate(p)), nameOf("contacts", p.contact_id)]))}</div></div>
+      <div class="end">${p.cost !== null && p.cost !== undefined ? `<span class="badge">${esc(money(p.cost))}</span>` : ""}</div></li>`;
+  }
+
+  function openSpent(year) {
+    const rows = spending(year);
+    const work = rows.filter((x) => x.log), projects = rows.filter((x) => x.project);
+    const total = (xs) => money(sum(xs.map((x) => x.cost)));
+    const open = D.projects.filter((p) => p.status === "in_progress" && p.cost);
+    openDialog({ title: `Spent in ${year}: ${total(rows)}`,
+      body: (work.length ? `<h3 class="section-title">Work done · ${esc(total(work))}</h3>${list(work.map((x) => logRow(x.log)))}` : "")
+        + (projects.length ? `<h3 class="section-title">Finished projects · ${esc(total(projects))}</h3>${list(projects.map((x) => doneProjectRow(x.project)))}` : "")
+        + (open.length ? `<p class="hint">Not counted yet: ${esc(plural(open.length, "project"))} in progress (${esc(money(sum(open.map((p) => p.cost))))}). They count once marked done.</p>` : ""),
+      buttons: ["spacer", { label: "Close" }] });
+  }
+
   function projectRow(p) {
     const dates = p.started_on ? fmtD(p.started_on) + (p.finished_on ? ` – ${fmtD(p.finished_on)}` : "") : "";
     const cls = { planned: "", in_progress: "warn", done: "ok" }[p.status] || "";
@@ -374,9 +406,12 @@
       const ending = D.items.filter((i) => i.warranty_until && days(i.warranty_until) >= 0 && days(i.warranty_until) <= D.warranty_days)
         .sort((a, b) => a.warranty_until.localeCompare(b.warranty_until));
       const year = D.today.slice(0, 4);
-      const spent = sum(D.log.filter((l) => l.done_on.startsWith(year)).map((l) => l.cost))
-        + sum(D.projects.filter((p) => p.status !== "planned" && (p.finished_on || p.started_on || "").startsWith(year)).map((p) => p.cost));
+      const spent = sum(spending(year).map((x) => x.cost));
       const running = D.projects.filter((p) => p.status === "in_progress");
+      // Work done and finished projects together, newest first.
+      const recent = [...D.log.map((l) => ({ date: l.done_on, log: l })),
+        ...D.projects.filter((p) => p.status === "done").map((p) => ({ date: projectDate(p), project: p }))]
+        .sort((a, b) => (b.date || "").localeCompare(a.date || "")).slice(0, 6);
 
       if (!D.items.length && !D.tasks.length && !D.documents.length) {
         return `<section class="card" style="max-width:640px"><h3>Welcome to Home Ledger</h3>
@@ -395,12 +430,13 @@
         ${stat(soon.length, `due in the next ${D.due_soon_days} days`, soon.length ? "warn" : "", "tasks")}
         ${stat(ending.length, "warranties ending soon", ending.length ? "warn" : "", "items")}
         ${stat(D.items.length, plural(D.items.length, "item").replace(/^\d+ /, "") + " in the inventory", "", "items")}
-        ${spent ? stat(money(spent), `spent in ${year}`, "", "tasks") : ""}
+        ${spent ? `<div class="card stat" data-act="spent" title="See what this adds up"><div class="v">${esc(money(spent))}</div><div class="l">spent in ${esc(year)}</div></div>` : ""}
         </div>
         <div class="cols">
         ${card("Needs attention", attention.length ? list(attention.map((t) => taskRow(t))) : empty("Nothing due right now."), btn("Add task", "new", { kind: "tasks" }, "small"), attention.length || null)}
         ${ending.length ? card("Warranties ending", list(ending.map((i) => `<li class="row"><span class="dot warn"></span><div class="main" data-go="items/${i.id}"><div class="title">${esc(i.name)}</div><div class="meta">${esc(join([i.make, i.model]))}</div></div><div class="end"><span class="badge warn">${esc(fmtD(i.warranty_until))}</span></div></li>`))) : ""}
-        ${card("Recently done", D.log.length ? list(D.log.slice(0, 6).map((l) => logRow(l))) : empty("Nothing logged yet. Select Done on a task, or log work that was done."), btn("Log work", "new", { kind: "log" }, "small"))}
+        ${card("Recently done", recent.length ? list(recent.map((x) => (x.project ? doneProjectRow(x.project) : logRow(x.log)))) : empty("Nothing logged yet. Select Done on a task, or log work that was done."),
+          (spent ? btn(`${money(spent)} in ${year}`, "spent", {}, "small ghost") : "") + btn("Log work", "new", { kind: "log" }, "small"))}
         ${running.length ? card("Projects in progress", list(running.map(projectRow))) : ""}
         </div>`;
     },
@@ -1134,6 +1170,7 @@
       if (d.key === "area" || d.key === "taskGroup") local.set(d.key, d.v);
       render();
     },
+    spent: () => openSpent(D.today.slice(0, 4)),
     photo: (d) => openPhoto(ix.items.get(Number(d.id))),
     toggleNN: () => { S.showNN = !S.showNN; render(); },
     clearSearch:() => { $("#search").value = ""; S.q = ""; render(); },
