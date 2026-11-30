@@ -449,13 +449,16 @@
       const docs = D.documents.filter((d) => d.project_id === id);
       const steps = D.checklist.filter((s) => s.project_id === id);
       const pr = progress(id);
+      // Steps marked "Not required" stay out of the way unless asked for.
+      const shown = S.showNN ? steps : steps.filter((s) => s.status !== "not_needed");
       const head = detailHead("projects", p.title, esc(STATUS_LABEL[p.status]),
         btn("Edit", "edit", { kind: "projects", id }) + btn("Delete", "del", { kind: "projects", id }, "danger"));
       const checklist = steps.length
         ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${pr.total}" aria-valuenow="${pr.settled}">
             <span class="done" style="width:${(100 * pr.done) / pr.total}%"></span><span class="nn" style="width:${(100 * pr.nn) / pr.total}%"></span></div>
           <p class="muted small" style="margin:6px 0 4px">${esc(join([`${pr.done} done`, pr.nn && `${pr.nn} not required`, pr.open ? `${pr.open} to go` : "all settled"]))}</p>
-          ${list(steps.map(stepRow))}`
+          ${shown.length ? list(shown.map(stepRow)) : empty("Every step is marked as not required.")}
+          ${pr.nn ? `<div class="toolbar">${btn(S.showNN ? "Hide not required steps" : `Show ${plural(pr.nn, "not required step")}`, "toggleNN", {}, "small ghost")}</div>` : ""}`
         : `${empty("No checklist for this project yet.")}<div class="toolbar">${btn("Add the standard checklist", "addTemplate", { id }, "primary small")}</div>`;
       return `${head}<div class="cols">
         ${card("Checklist", checklist, btn("Add step", "new", { kind: "checklist", project: id }, "small"), steps.length ? `${pr.settled}/${pr.total}` : null, "span-all")}
@@ -853,6 +856,7 @@
       try {
         await api("PUT", `api/checklist/${d.id}`, { status: d.v });
         await reload();
+        if (d.v === "not_needed" && !S.showNN) toast("Step hidden. Select \"Show not required steps\" to get it back.");
       } catch (err) { toast(err.message); }
     },
     addTemplate: async (d) => {
@@ -875,7 +879,8 @@
       if (d.key === "area") local.set("area", d.v);
       render();
     },
-    clearSearch: () => { $("#search").value = ""; S.q = ""; render(); },
+    toggleNN: () => { S.showNN = !S.showNN; render(); },
+    clearSearch:() => { $("#search").value = ""; S.q = ""; render(); },
   };
 
   document.addEventListener("click", (e) => {

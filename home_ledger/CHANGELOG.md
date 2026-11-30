@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1
+
+- Checklist steps marked **Not required** are hidden. **Show not required
+  steps** below the checklist shows them again, and **Required** puts one back.
+
 ## 0.2.0
 
 - **Project checklists**: every new project starts with a checklist of the
